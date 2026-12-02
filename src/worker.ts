@@ -97,7 +97,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   command('flutter.runRelease', selection => service.runSaved(selection, 'release'), `Flutter app starting in release mode. ${panelHint}`)
   command('flutter.attach', selection => service.attachSaved(selection), `Attaching to the running app. ${panelHint}`)
   command('flutter.rerun', selection => service.rerun(selection), `Rerunning Flutter app. ${panelHint}`, true)
-  command('flutter.openDevTools', selection => service.openDevTools(selection, 'inspector'), res => String(res), true)
+  command('flutter.openDevTools', selection => service.openDevTools(selection, 'network'), res => String(res), true)
   command('flutter.openOutput', selection => service.openOutputTab(selection), res => String(res), true)
   command('flutter.widgetPreview', selection => service.widgetPreview(selection), res => String(res))
   command('flutter.attachEmulator', selection => service.attachOrcaEmulator(selection), res => String(res))

@@ -301,9 +301,6 @@ export function renderConsoleHtml(sessionKey: string, token: string): string {
     <input id="filter" type="search" placeholder="Filter logs…" />
     <button id="btnErr" title="Show only errors & exceptions">Errors</button>
     <button id="btnFollow" class="active" title="Auto-scroll to bottom">Follow</button>
-    <button id="btnReload" title="Hot reload">Reload</button>
-    <button id="btnRestart" title="Hot restart">Restart</button>
-    <button id="btnStop" class="danger" title="Stop app">Stop</button>
     <button id="btnClear" title="Clear output">Clear</button>
     <button id="btnCopy" title="Copy all logs">Copy</button>
   </div>
@@ -323,9 +320,6 @@ export function renderConsoleHtml(sessionKey: string, token: string): string {
   const filterEl = document.getElementById('filter');
   const btnErr = document.getElementById('btnErr');
   const btnFollow = document.getElementById('btnFollow');
-  const btnReload = document.getElementById('btnReload');
-  const btnRestart = document.getElementById('btnRestart');
-  const btnStop = document.getElementById('btnStop');
   const btnClear = document.getElementById('btnClear');
   const btnCopy = document.getElementById('btnCopy');
 
@@ -408,11 +402,6 @@ export function renderConsoleHtml(sessionKey: string, token: string): string {
     titleEl.textContent = s.title || 'Flutter Output';
     msgEl.textContent = s.message || '';
     document.title = 'Flutter Output · ' + (s.title || 'App');
-    const isRunning = s.status === 'running';
-    const isActive = ['starting', 'running', 'stopping'].includes(s.status);
-    btnReload.disabled = !(isRunning && s.mode === 'debug');
-    btnRestart.disabled = !(isRunning && s.mode === 'debug');
-    btnStop.disabled = !isActive;
   }
 
   async function postAction(action) {
@@ -429,9 +418,6 @@ export function renderConsoleHtml(sessionKey: string, token: string): string {
     }
   }
 
-  btnReload.onclick = () => postAction('reload');
-  btnRestart.onclick = () => postAction('restart');
-  btnStop.onclick = () => postAction('stop');
   btnClear.onclick = () => postAction('clear');
   btnCopy.onclick = () => navigator.clipboard?.writeText(rawBuffer).catch(() => {});
   btnErr.onclick = () => { errorsOnly = !errorsOnly; btnErr.classList.toggle('active', errorsOnly); renderAll(); };

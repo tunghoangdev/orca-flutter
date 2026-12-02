@@ -123,6 +123,9 @@ export class FlutterTools {
   private timer?: ReturnType<typeof setTimeout>
   private saveReloadTimer?: ReturnType<typeof setTimeout>
   private saveAnalyzeTimer?: ReturnType<typeof setTimeout>
+  private spinAction: 'reload' | 'restart' | null = null
+  private spinFrame = 0
+  private spinTimer?: ReturnType<typeof setInterval>
   private disposed = false
   private starting = new Set<string>()
   private autoRefreshing = new Set<string>()
@@ -250,14 +253,51 @@ export class FlutterTools {
     const setBar = (params: Parameters<OrcaWorkerApi['host']['call']>[1]) =>
       void this.orca.host.call('statusBar.update', params as never).catch(() => {})
 
+    const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
+    const spinGlyph = SPINNER[this.spinFrame % SPINNER.length]
+
     setBar({ id: 'device', text: deviceLabel, visible: true })
     setBar({ id: 'run', text: 'Run', tone: 'accent', visible: !hasActive })
-    setBar({ id: 'reload', text: 'Reload', tone: 'accent', visible: canHotReload })
-    setBar({ id: 'restart', text: 'Restart', tone: 'warning', visible: canHotReload })
+    setBar({
+      id: 'reload',
+      icon: this.spinAction === 'reload' ? 'refresh' : 'zap',
+      text: this.spinAction === 'reload' ? `${spinGlyph} Reloading` : 'Reload',
+      tone: this.spinAction === 'reload' ? 'warning' : 'accent',
+      visible: canHotReload || this.spinAction === 'reload'
+    })
+    setBar({
+      id: 'restart',
+      icon: 'refresh',
+      text: this.spinAction === 'restart' ? `${spinGlyph} Restarting` : 'Restart',
+      tone: 'warning',
+      visible: canHotReload || this.spinAction === 'restart'
+    })
     setBar({ id: 'stop', text: 'Stop', tone: 'danger', visible: hasActive })
     setBar({ id: 'devtools', text: 'DevTools', visible: inspectable })
     setBar({ id: 'emulator', text: 'Emulator', visible: deviceIsMobile || !hasActive })
     setBar({ id: 'flutter', text: runText, tone, visible: true })
+  }
+
+  private startSpin(action: 'reload' | 'restart'): void {
+    this.stopSpin()
+    this.spinAction = action
+    this.spinFrame = 0
+    this.updateStatusBar()
+    this.spinTimer = setInterval(() => {
+      this.spinFrame = (this.spinFrame + 1) % 10
+      this.updateStatusBar()
+    }, 120)
+  }
+
+  private stopSpin(): void {
+    if (this.spinTimer) {
+      clearInterval(this.spinTimer)
+      this.spinTimer = undefined
+    }
+    if (this.spinAction !== null) {
+      this.spinAction = null
+      this.updateStatusBar()
+    }
   }
 
   private async workspaces(): Promise<Workspace[]> {
@@ -792,6 +832,15 @@ export class FlutterTools {
     if (!['reload', 'restart', 'stop'].includes(action)) throw new Error('Unknown app control.')
     const session = this.runningSession(selection)
     if (action !== 'stop' && session.state.mode !== 'debug') throw new Error('Hot reload and hot restart need debug mode.')
+    if (action === 'reload' || action === 'restart') {
+      this.startSpin(action)
+      try {
+        await session.control(action, reason)
+      } finally {
+        this.stopSpin()
+      }
+      return
+    }
     await session.control(action, reason)
   }
 
@@ -1224,7 +1273,7 @@ export class FlutterTools {
    * Opens a DevTools page INSIDE Orca (never external browser), reusing a single DevTools tab by default
    * so switching between Inspector / Performance / Network / Memory / Logging never clutters the tab bar.
    */
-  async openDevTools(selection: Selection, page = 'inspector', forceNewTab = false): Promise<string> {
+  async openDevTools(selection: Selection, page = 'network', forceNewTab = false): Promise<string> {
     if (typeof page !== 'string' || !/^[A-Za-z0-9_-]+$/.test(page)) {
       throw new Error(`Invalid DevTools page: ${String(page)}`)
     }
@@ -1725,6 +1774,7 @@ export class FlutterTools {
     clearTimeout(this.timer)
     clearTimeout(this.saveReloadTimer)
     clearTimeout(this.saveAnalyzeTimer)
+    this.stopSpin()
     this.outputServer.close()
     for (const run of this.testRuns.values()) run.process?.stop()
     for (const session of this.sessions.values()) session.dispose()
