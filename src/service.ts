@@ -681,18 +681,38 @@ export class FlutterTools {
       throw new Error('No iOS simulator or Android device found. Connect a phone or create a simulator first.')
     }
 
-    const knownDevice = this.devices.get(this.deviceCacheKey(tools))?.devices.find(d => d.id === targetId)
+    const cache = this.devices.get(this.deviceCacheKey(tools))
+    const knownDevice = cache?.devices.find(d => d.id === targetId)
     if (knownDevice && knownDevice.platformType && !['android', 'ios'].includes(knownDevice.platformType)) {
       throw new Error(`Orca Emulator supports iOS and Android devices (${knownDevice.name} is ${knownDevice.platformType}).`)
     }
+    const orcaDev = this.orcaEmulatorCache.get(workspace.id)?.devices.find(d => d.id === targetId)
+    const flutterEmu = cache?.emulators.find(e => e.id === targetId)
+    const isAndroidAvd =
+      !knownDevice &&
+      ((orcaDev?.backend === 'android' && orcaDev.detail === 'avd') ||
+        (!!flutterEmu && flutterEmu.platform.toLowerCase().includes('android')))
+
+    if (isAndroidAvd) {
+      const alreadyRunning = cache?.devices.find(d => d.emulatorId === targetId)
+      targetId = alreadyRunning
+        ? alreadyRunning.id
+        : await this.ensureAndroidAvdHeadlessBoot(targetId, tools.androidSdk, workspace.path, env)
+    }
+
     const isAndroid =
       knownDevice?.platformType === 'android' ||
-      this.orcaEmulatorCache.get(workspace.id)?.devices.some(d => d.id === targetId && d.backend === 'android') ||
+      orcaDev?.backend === 'android' ||
+      isAndroidAvd ||
       /^(?:emulator-\d+|adb-|\d{1,3}(?:\.\d{1,3}){3}:\d+)$/.test(targetId)
 
     // Start headless scrcpy BEFORE attaching into Orca Emulator so options like --keep-active and -S take effect immediately.
     if (isAndroid && toolSettings.headlessScrcpyOnAttach !== false) {
-      await this.ensureHeadlessScrcpy(targetId, workspace.path, toolSettings.headlessScrcpyArgs ?? '--keep-active -S', env)
+      const scrcpyArgs = toolSettings.headlessScrcpyArgs ?? '--keep-active -S'
+      const effectiveArgs = targetId.startsWith('emulator-')
+        ? scrcpyArgs.replace(/(?:^|\s)(?:-S|--turn-screen-off)(?=\s|$)/g, ' ').trim()
+        : scrcpyArgs
+      await this.ensureHeadlessScrcpy(targetId, workspace.path, effectiveArgs, env)
     }
 
     const existingAttached = await listOrcaAttachedEmulators(workspace.path).catch(() => [])
@@ -728,6 +748,121 @@ export class FlutterTools {
       targetId
     this.changed(workspace.id)
     return `Attached ${label} in Orca Emulator`
+  }
+
+  /**
+   * Boots an Android AVD in headless mode (`-no-window`) if it is not already running,
+   * waits for ADB boot completion, and returns its `emulator-XXXX` serial.
+   */
+  private async ensureAndroidAvdHeadlessBoot(
+    avdName: string,
+    androidSdk: string | null,
+    cwd: string,
+    env: NodeJS.ProcessEnv
+  ): Promise<string> {
+    const exe = (bin: string) => (process.platform === 'win32' ? `${bin}.exe` : bin)
+    const adbBin = androidSdk ? path.join(androidSdk, 'platform-tools', exe('adb')) : 'adb'
+    const emulatorBin = androidSdk ? path.join(androidSdk, 'emulator', exe('emulator')) : 'emulator'
+    if (androidSdk && !existsSync(emulatorBin)) {
+      throw new Error(`Android emulator binary not found at ${emulatorBin}.`)
+    }
+
+    const listOnlineEmulatorSerials = async (): Promise<string[]> => {
+      try {
+        const { stdout } = await execFileAsync(adbBin, ['devices'], { env, windowsHide: true, timeout: 6_000 })
+        return stdout
+          .split(/\r?\n/)
+          .map(line => /^(emulator-\d+)\s+device\b/.exec(line.trim())?.[1] ?? null)
+          .filter((id): id is string => Boolean(id))
+      } catch {
+        return []
+      }
+    }
+
+    const avdNameForSerial = async (serial: string): Promise<string | null> => {
+      try {
+        const { stdout } = await execFileAsync(adbBin, ['-s', serial, 'emu', 'avd', 'name'], { env, windowsHide: true, timeout: 4_000 })
+        const first = stdout
+          .split(/\r?\n/)
+          .map(l => l.trim())
+          .find(l => l.length > 0 && l !== 'OK')
+        return first ?? null
+      } catch {
+        return null
+      }
+    }
+
+    const isBootCompleted = async (serial: string): Promise<boolean> => {
+      try {
+        const { stdout } = await execFileAsync(adbBin, ['-s', serial, 'shell', 'getprop', 'sys.boot_completed'], {
+          env,
+          windowsHide: true,
+          timeout: 4_000
+        })
+        return stdout.trim() === '1'
+      } catch {
+        return false
+      }
+    }
+
+    const existingSerials = await listOnlineEmulatorSerials()
+    for (const serial of existingSerials) {
+      if ((await avdNameForSerial(serial)) === avdName) {
+        if (await isBootCompleted(serial)) return serial
+        break
+      }
+    }
+
+    const beforeSet = new Set(existingSerials)
+    let earlyExitError: string | null = null
+    let stderrTail = ''
+    const child = spawn(emulatorBin, ['-avd', avdName, '-no-window', '-no-boot-anim'], {
+      cwd,
+      env,
+      detached: true,
+      stdio: ['ignore', 'ignore', 'pipe'],
+      windowsHide: true
+    })
+    child.stderr?.on('data', chunk => {
+      stderrTail = `${stderrTail}${String(chunk)}`.slice(-1500)
+    })
+    child.once('error', err => {
+      earlyExitError = err.message
+    })
+    child.once('exit', code => {
+      if (code !== null && code !== 0) {
+        earlyExitError = stderrTail.trim() || `Android emulator exited with code ${code}`
+      }
+    })
+    child.unref()
+
+    const deadline = Date.now() + 90_000
+    try {
+      while (Date.now() < deadline && !this.disposed) {
+        if (earlyExitError) {
+          throw new Error(`Failed to start headless AVD ${avdName}: ${earlyExitError}`)
+        }
+        const online = await listOnlineEmulatorSerials()
+        let matchedSerial: string | null = null
+        for (const serial of online) {
+          if ((await avdNameForSerial(serial)) === avdName) {
+            matchedSerial = serial
+            break
+          }
+        }
+        if (!matchedSerial) {
+          matchedSerial = online.find(serial => !beforeSet.has(serial)) ?? null
+        }
+        if (matchedSerial && (await isBootCompleted(matchedSerial))) {
+          return matchedSerial
+        }
+        await new Promise(resolve => setTimeout(resolve, 1000))
+      }
+      throw new Error(`Timed out waiting for headless Android emulator ${avdName} to boot.`)
+    } finally {
+      child.stderr?.removeAllListeners()
+      child.stderr?.destroy()
+    }
   }
 
   private async ensureHeadlessScrcpy(deviceId: string, cwd: string, extraRaw: string, env: NodeJS.ProcessEnv): Promise<void> {
@@ -1952,23 +2087,28 @@ export class FlutterTools {
     const env = await this.toolEnv(toolSettings)
     const tools = resolveTools(project, workspace, toolSettings, env)
     const cacheKey = this.deviceCacheKey(tools)
+
+    // Open the Devices picker immediately (like VS Code's device QuickPick) and scan
+    // connected USB/Wi-Fi devices + SDK emulators/simulators.
+    try {
+      await openPluginPanel()
+      this.orca.panels.post('tools.openTab', { tab: 'devices' })
+      setTimeout(() => { if (!this.disposed) this.orca.panels.post('tools.openTab', { tab: 'devices' }) }, 350)
+      await this.refresh(selection).catch(() => {})
+      const cache = this.devices.get(cacheKey)
+      const orcaCount = this.orcaEmulatorCache.get(workspace.id)?.devices.length ?? 0
+      const connectedCount = cache?.devices.length ?? 0
+      const sdkCount = Math.max(cache?.emulators.length ?? 0, orcaCount)
+      return `Opened Devices picker (${connectedCount} connected, ${sdkCount} SDK emulators)`
+    } catch {
+      // Fallback to cycling when panel cannot be opened via CLI.
+    }
+
     if (!this.devices.has(cacheKey)) {
       await this.refresh(selection).catch(() => {})
     }
     const devices = this.devices.get(cacheKey)?.devices ?? []
-    if (!devices.length) throw new Error('No devices found. Connect a phone or start an emulator.')
-    // Orca Status Bar has no native popup QuickPick menu yet: when more than 2 devices are available,
-    // open the plugin's Devices tab directly so the user can pick from the full list cleanly.
-    if (devices.length > 2) {
-      try {
-        await openPluginPanel()
-        this.orca.panels.post('tools.openTab', { tab: 'devices' })
-        setTimeout(() => { if (!this.disposed) this.orca.panels.post('tools.openTab', { tab: 'devices' }) }, 350)
-        return `Opened Devices picker (${devices.length} devices available)`
-      } catch {
-        // Fallback to cycling when panel cannot be opened via CLI.
-      }
-    }
+    if (!devices.length) throw new Error('No devices found. Connect a phone or open the Devices tab to start an emulator.')
     const options = await this.savedOptions(selection)
     const next = devices[(devices.findIndex(device => device.id === options.deviceId) + 1) % devices.length]
     await this.saveOptions(selection, { ...options, deviceId: next.id })

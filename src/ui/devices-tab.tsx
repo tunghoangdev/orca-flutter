@@ -164,31 +164,69 @@ export function DevicesTab() {
   const target = read(options).deviceId
   const targetDevice = state.devices.find(device => device.id === target)
   const targetCanAttach = !!targetDevice && (targetDevice.platformType === 'android' || targetDevice.platformType === 'ios')
+  const attachedSet = new Set(state.orcaAttachedEmulators.map(s => s.deviceUdid))
+  const runningDeviceIds = new Set(state.devices.map(d => d.id))
   const runningEmulatorIds = new Set(state.devices.map(d => d.emulatorId).filter(Boolean))
   const offlineEmulators = state.emulators.filter(e => !runningEmulatorIds.has(e.id))
+
+  const offlineOrcaIds = new Set<string>()
+  const sdkVirtualDevices: { id: string; name: string; detail: string }[] = []
+  for (const dev of state.orcaEmulators) {
+    if (dev.state === 'booted' || runningDeviceIds.has(dev.id) || runningEmulatorIds.has(dev.id)) continue
+    offlineOrcaIds.add(dev.id)
+    const meta = dev.osVersion
+      ? `Android ${dev.osVersion}${dev.apiLevel ? ` (API ${dev.apiLevel})` : ''}`
+      : dev.apiLevel
+        ? `Android API ${dev.apiLevel}`
+        : dev.detail || dev.backend.toUpperCase()
+    sdkVirtualDevices.push({
+      id: dev.id,
+      name: dev.name,
+      detail: `${meta} · ${dev.state} · click to boot headless & attach in Orca`
+    })
+  }
+  for (const emu of offlineEmulators) {
+    if (offlineOrcaIds.has(emu.id)) continue
+    sdkVirtualDevices.push({
+      id: emu.id,
+      name: emu.name,
+      detail: `${emu.platform} · click to boot headless & attach in Orca`
+    })
+  }
 
   return (
     <Stack gap="md">
       <OrcaEmulatorCard idle={idle} />
 
-      <Card title="Connected Flutter devices" description="Click any device to make it the active Flutter run target.">
+      <Card title="Connected Flutter devices" description="Click any device to select it as the run target (mobile devices also attach in Orca).">
         <Stack gap="sm">
           {state.devices.length ? (
             <List label="Connected devices">
-              {state.devices.map(device => (
-                <ListItem
-                  key={device.id}
-                  title={device.name}
-                  description={`${device.platform}${device.emulator ? ' · emulator' : ''} · ${device.id}`}
-                  icon={device.emulator ? 'layers' : device.platform.startsWith('web') ? 'globe' : 'rocket'}
-                  current={device.id === target}
-                  disabled={!idle}
-                  onPress={() => actions.useDevice(device.id)}
-                />
-              ))}
+              {state.devices.map(device => {
+                const isMobile = device.platformType === 'android' || device.platformType === 'ios'
+                const attachSuffix = isMobile
+                  ? attachedSet.has(device.id)
+                    ? ' · attached in Orca'
+                    : ' · click to attach in Orca'
+                  : ''
+                return (
+                  <ListItem
+                    key={device.id}
+                    title={device.name}
+                    description={`${device.platform}${device.emulator ? ' · emulator' : ''} · ${device.id}${attachSuffix}`}
+                    icon={device.emulator ? 'layers' : device.platform.startsWith('web') ? 'globe' : 'rocket'}
+                    current={device.id === target}
+                    disabled={!idle}
+                    onPress={() => {
+                      actions.useDevice(device.id)
+                      if (isMobile) void actions.attachOrcaEmulator(device.id)
+                    }}
+                  />
+                )
+              })}
             </List>
           ) : (
-            <Text muted size="sm">No devices found yet. Attach a simulator above, connect a phone with USB debugging, then refresh.</Text>
+            <Text muted size="sm">No connected devices found yet. Pick an SDK emulator below or connect a phone via USB/Wi-Fi, then refresh.</Text>
           )}
           <Row gap="sm" justify="between" align="center" wrap>
             {target ? <Badge tone="accent">{`Target: ${targetDevice?.name ?? target}`}</Badge> : <Text muted size="xs">Select a device as run target.</Text>}
@@ -203,6 +241,23 @@ export function DevicesTab() {
           </Row>
         </Stack>
       </Card>
+
+      {sdkVirtualDevices.length > 0 ? (
+        <Card title="SDK Emulators & Simulators" description="Click any offline virtual device to start it headless and attach directly into Orca.">
+          <List label="SDK emulators">
+            {sdkVirtualDevices.map(dev => (
+              <ListItem
+                key={dev.id}
+                title={dev.name}
+                description={dev.detail}
+                icon="layers"
+                disabled={!idle}
+                onPress={() => void actions.attachOrcaEmulator(dev.id)}
+              />
+            ))}
+          </List>
+        </Card>
+      ) : null}
 
       {state.enablablePlatforms.length > 0 ? (
         <Card title="Enable platforms" description="Devices exist for these platforms, but your project doesn't have their folders yet.">

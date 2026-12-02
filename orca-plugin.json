@@ -208,7 +208,7 @@
         "id": "device",
         "text": "No device",
         "icon": "rocket",
-        "tooltip": "Flutter target device. Click to cycle devices.",
+        "tooltip": "Flutter target device. Click to scan & pick devices or emulators.",
         "command": "flutter.nextDevice"
       },
       {
