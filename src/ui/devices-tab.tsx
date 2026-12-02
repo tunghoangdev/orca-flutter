@@ -167,7 +167,10 @@ export function DevicesTab() {
   const attachedSet = new Set(state.orcaAttachedEmulators.map(s => s.deviceUdid))
   const runningDeviceIds = new Set(state.devices.map(d => d.id))
   const runningEmulatorIds = new Set(state.devices.map(d => d.emulatorId).filter(Boolean))
-  const offlineEmulators = state.emulators.filter(e => !runningEmulatorIds.has(e.id))
+  const bootedOrcaEmulators = state.orcaEmulators.filter(d => d.state === 'booted')
+  const offlineEmulators = state.emulators.filter(
+    e => !runningEmulatorIds.has(e.id) && !bootedOrcaEmulators.some(o => o.id === e.id || o.name === e.name)
+  )
 
   const offlineOrcaIds = new Set<string>()
   const sdkVirtualDevices: { id: string; name: string; detail: string }[] = []

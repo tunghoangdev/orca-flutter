@@ -7,7 +7,8 @@ import { parseAnalyzeMachine, parseExtensionName, platformTypeOf, splitMachineLi
 import { buildDevToolsPageUrl, parseDevToolsLine, parseDtdLine } from './dtd.ts'
 import { parseOrcaAttachedSessions, parseOrcaEmulatorDevices } from './orca-cli.ts'
 import { OutputConsoleServer } from './output-server.ts'
-import { buildToolEnv, mergePaths, parseMarkedNullEnv } from './env.ts'
+import { buildToolEnv, mergePaths, parseMarkedNullEnv, resolveExecutableOnPath } from './env.ts'
+import { spawnSpec } from './process.ts'
 import { runArgs, buildArgs, splitArgs } from './args.ts'
 import { defaultBuild, defaultOptions } from './types.ts'
 
@@ -273,6 +274,24 @@ test('flutter.nextDevice opens Devices tab and scans without throwing when no de
     if (prevOrcaCli === undefined) delete process.env.ORCA_CLI
     else process.env.ORCA_CLI = prevOrcaCli
     await deactivate()
+    rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('resolveExecutableOnPath and spawnSpec resolve bare Windows .bat tools to full path', () => {
+  const tmpDir = mkdtempSync(path.join(tmpdir(), 'orca-flutter-path-'))
+  const binDir = path.join(tmpDir, 'flutter', 'bin')
+  mkdirSync(binDir, { recursive: true })
+  const batPath = path.join(binDir, 'flutter.bat')
+  writeFileSync(batPath, '@echo off\r\n', 'utf8')
+  try {
+    const resolved = resolveExecutableOnPath('flutter.bat', `${binDir};C:\\Windows\\System32`, 'win32')
+    assert.equal(resolved, batPath)
+    const spec = spawnSpec({ executable: 'flutter.bat', args: ['devices', '--machine'], cwd: tmpDir }, 'win32', binDir)
+    assert.equal(spec.executable, 'cmd.exe')
+    assert.equal(spec.verbatim, true)
+    assert.ok(spec.args[3].includes(`"${batPath}"`), `Expected full bat path in cmd args, got: ${spec.args[3]}`)
+  } finally {
     rmSync(tmpDir, { recursive: true, force: true })
   }
 })

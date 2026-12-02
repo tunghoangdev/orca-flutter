@@ -706,13 +706,10 @@ export class FlutterTools {
       isAndroidAvd ||
       /^(?:emulator-\d+|adb-|\d{1,3}(?:\.\d{1,3}){3}:\d+)$/.test(targetId)
 
-    // Start headless scrcpy BEFORE attaching into Orca Emulator so options like --keep-active and -S take effect immediately.
-    if (isAndroid && toolSettings.headlessScrcpyOnAttach !== false) {
-      const scrcpyArgs = toolSettings.headlessScrcpyArgs ?? '--keep-active -S'
-      const effectiveArgs = targetId.startsWith('emulator-')
-        ? scrcpyArgs.replace(/(?:^|\s)(?:-S|--turn-screen-off)(?=\s|$)/g, ' ').trim()
-        : scrcpyArgs
-      await this.ensureHeadlessScrcpy(targetId, workspace.path, effectiveArgs, env)
+    // Start headless scrcpy BEFORE attaching physical Android devices so --keep-active and -S take effect immediately.
+    // Virtual emulators (emulator-*) already boot headless via `-no-window` and do not need physical screen-off scrcpy.
+    if (isAndroid && !targetId.startsWith('emulator-') && toolSettings.headlessScrcpyOnAttach !== false) {
+      await this.ensureHeadlessScrcpy(targetId, workspace.path, toolSettings.headlessScrcpyArgs ?? '--keep-active -S', env)
     }
 
     const existingAttached = await listOrcaAttachedEmulators(workspace.path).catch(() => [])
@@ -741,6 +738,8 @@ export class FlutterTools {
       const opts = await this.savedOptions(selection)
       if (opts.deviceId !== matched.id) await this.saveOptions(selection, { ...opts, deviceId: matched.id })
     }
+    this.lastSelection = selection
+    this.updateStatusBar()
     const label =
       this.orcaEmulatorCache.get(workspace.id)?.devices.find(d => d.id === targetId)?.name ??
       matched?.name ??
@@ -819,7 +818,7 @@ export class FlutterTools {
     const child = spawn(emulatorBin, ['-avd', avdName, '-no-window', '-no-boot-anim'], {
       cwd,
       env,
-      detached: true,
+      detached: process.platform !== 'win32',
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: true
     })

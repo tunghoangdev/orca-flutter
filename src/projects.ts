@@ -2,7 +2,7 @@ import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import { isAndroidSdkRoot, readFlutterConfigPaths } from './env.ts'
+import { isAndroidSdkRoot, readFlutterConfigPaths, resolveExecutableOnPath } from './env.ts'
 import { isLocal, type AndroidImage, type Project, type RunOptions, type SdkMode, type Workspace } from './types.ts'
 import { checkOptions } from './args.ts'
 
@@ -156,15 +156,17 @@ export function resolveTools(project: Project, workspace: Workspace, settings: T
     }
   }
 
-  flutter ||= `flutter${suffix}`
+  flutter = resolveExecutableOnPath(flutter || `flutter${suffix}`, env.PATH ?? process.env.PATH)
   if (!dart && !dartPrefix.length && (path.isAbsolute(flutter) || flutter.includes(path.sep))) {
     const sibling = path.join(path.dirname(flutter), `dart${suffix}`)
     if (existsSync(sibling)) dart = sibling
   }
-  dart ||= `dart${suffix}`
+  dart = resolveExecutableOnPath(dart || `dart${suffix}`, env.PATH ?? process.env.PATH)
   if (!fvm) fvm = isFvmSdk(flutter)
 
   const flutterCfg = readFlutterConfigPaths()
+  const adbOnPath = resolveExecutableOnPath(process.platform === 'win32' ? 'adb.exe' : 'adb', env.PATH ?? process.env.PATH)
+  const sdkFromAdb = path.isAbsolute(adbOnPath) ? path.dirname(path.dirname(adbOnPath)) : ''
   const sdkCandidates = [
     settings.androidSdkPath,
     env.ANDROID_HOME,
@@ -172,7 +174,8 @@ export function resolveTools(project: Project, workspace: Workspace, settings: T
     flutterCfg.androidSdk,
     path.join(homedir(), 'Android', 'Sdk'),
     path.join(homedir(), 'Library', 'Android', 'sdk'),
-    env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'Android', 'Sdk') : ''
+    env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'Android', 'Sdk') : '',
+    sdkFromAdb
   ]
   const androidSdk = sdkCandidates.find(value => typeof value === 'string' && isAndroidSdkRoot(value))?.trim() ?? null
   return { flutter, dart, androidSdk, flutterPrefix, dartPrefix, fvm }

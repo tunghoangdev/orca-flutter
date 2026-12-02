@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { buildToolEnv } from './env.ts'
+import { buildToolEnv, resolveExecutableOnPath } from './env.ts'
 
 export interface Command { executable: string; args: string[]; cwd: string; env?: NodeJS.ProcessEnv }
 export interface Result { code: number; stdout: string; stderr: string }
@@ -10,12 +10,17 @@ export function tail(text: string, addition: string, limit = OUTPUT_LIMIT): stri
   return combined.length > limit ? combined.slice(-limit) : combined
 }
 
-/** .bat files require cmd.exe; reject shell metacharacters rather than interpolating them. */
-export function spawnSpec(command: Command, platform: string = process.platform): { executable: string; args: string[]; verbatim: boolean } {
-  if (platform !== 'win32' || !/\.(bat|cmd)$/i.test(command.executable)) {
-    return { executable: command.executable, args: command.args, verbatim: false }
+/** .bat files require cmd.exe; resolve PATH first on Windows so `%~dp0` inside flutter.bat never resolves to CWD. */
+export function spawnSpec(
+  command: Command,
+  platform: string = process.platform,
+  envPath: string | undefined = command.env?.PATH ?? process.env.PATH
+): { executable: string; args: string[]; verbatim: boolean } {
+  const executable = platform === 'win32' ? resolveExecutableOnPath(command.executable, envPath, platform) : command.executable
+  if (platform !== 'win32' || !/\.(bat|cmd)$/i.test(executable)) {
+    return { executable, args: command.args, verbatim: false }
   }
-  const values = [command.executable, ...command.args]
+  const values = [executable, ...command.args]
   if (values.some(value => /["\r\n&|<>^%!]/.test(value))) {
     throw new Error('Windows SDK paths and arguments cannot contain shell metacharacters. Use a simple SDK/project path.')
   }
@@ -32,7 +37,7 @@ export class ManagedProcess {
 
   /** `keep`: how much stdout/stderr `done` returns. Logs only need the tail; parsed JSON needs all of it. */
   constructor(command: Command, onOutput: (chunk: string, stderr: boolean) => void = () => {}, env: NodeJS.ProcessEnv = command.env ?? buildToolEnv(), private keep = OUTPUT_LIMIT) {
-    const spec = spawnSpec(command)
+    const spec = spawnSpec(command, process.platform, env.PATH)
     this.child = spawn(spec.executable, spec.args, {
       cwd: command.cwd, env, shell: false, stdio: 'pipe', windowsHide: true,
       windowsVerbatimArguments: spec.verbatim, detached: process.platform !== 'win32'

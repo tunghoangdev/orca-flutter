@@ -94,6 +94,30 @@ export function mergePaths(primary: string | undefined, secondary: string | unde
   return out.join(sep)
 }
 
+/** Resolves a bare command name against PATH so Windows `.bat`/`.cmd` tools run with an absolute path (`%~dp0` safe). */
+export function resolveExecutableOnPath(
+  executable: string,
+  envPath: string | undefined = process.env.PATH,
+  platform: string = process.platform
+): string {
+  if (!executable || path.isAbsolute(executable) || executable.includes('/') || executable.includes('\\')) {
+    return executable
+  }
+  const delimiter = platform === 'win32' ? ';' : ':'
+  const pathApi = platform === 'win32' ? path.win32 : path.posix
+  const hasExt = /\.[A-Za-z0-9]+$/.test(executable)
+  const names = platform === 'win32' && !hasExt ? [executable, `${executable}.exe`, `${executable}.bat`, `${executable}.cmd`] : [executable]
+  for (const rawDir of (envPath ?? '').split(delimiter)) {
+    const dir = rawDir.trim().replace(/^"(.*)"$/, '$1')
+    if (!dir) continue
+    for (const name of names) {
+      const candidate = pathApi.join(dir, name)
+      if (existsSync(candidate)) return candidate
+    }
+  }
+  return executable
+}
+
 /** Checks whether a directory looks like a real Android SDK root (not just standalone platform-tools). */
 export function isAndroidSdkRoot(dir: string | undefined): dir is string {
   if (!dir || !dir.trim()) return false
