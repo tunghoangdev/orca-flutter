@@ -140,7 +140,7 @@ export const actions = {
     perform(shutdown ? 'Shutting down emulator' : 'Detaching emulator', () =>
       plugin.request('tools.detachOrcaEmulator', { ...selection(), deviceId, shutdown }, { signal, timeoutMs: 45_000 })
     ),
-  setSetting: (key: 'autoAttachEmulatorOnRun' | 'headlessScrcpyOnAttach', value: boolean) =>
+  setSetting: (key: 'autoAttachEmulatorOnRun' | 'autoOpenDevToolsOnRun' | 'headlessScrcpyOnAttach', value: boolean) =>
     perform('Saving setting', () => plugin.request('tools.setSetting', { key, value }, { signal })),
   enablePlatform: (platform: string) => perform(`Enabling ${platform}`, () => plugin.request('tools.enablePlatform', { ...selection(), platform }, { signal, timeoutMs: 60_000 })),
   widgetTree: () => perform('Reading widget tree', async () => set(widgetRoot, (await plugin.request('tools.widgetTree', selection(), { signal, timeoutMs: 60_000 })).root)),

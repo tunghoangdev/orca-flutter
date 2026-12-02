@@ -4,7 +4,7 @@
   "id": "flutter-studio",
   "publisher": "tunghoangdev",
   "name": "Flutter & Dart Studio",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "description": "VS Code-grade Flutter & Dart support for Orca: run configurations, hot reload & format on save, clickable Problems with line navigation, in-Orca reusable DevTools tab, widget inspector, tests, builds, packages and devices.",
   "author": {
     "name": "tunghoangdev",
@@ -314,8 +314,15 @@
         "key": "autoAttachEmulatorOnRun",
         "title": "Auto-attach device in Orca Emulator on Run",
         "type": "boolean",
-        "default": false,
-        "description": "Automatically attaches your selected Android/iOS device into Orca Emulator when you press Run."
+        "default": true,
+        "description": "Automatically attaches your selected Android/iOS device into Orca Emulator (rightmost full-height pane) when you press Run."
+      },
+      {
+        "key": "autoOpenDevToolsOnRun",
+        "title": "Auto-open DevTools (Network) on Run",
+        "type": "boolean",
+        "default": true,
+        "description": "Automatically opens Flutter DevTools (Network) beside your main pane and above Output when you press Run, then auto-connects once the app VM service starts."
       },
       {
         "key": "headlessScrcpyOnAttach",

@@ -162,12 +162,67 @@ export async function focusFirstPane(opts: {
   return false
 }
 
+export async function createAnchorTab(worktree?: string): Promise<string | null> {
+  const where = worktree ? ['--worktree', `path:${worktree}`] : []
+  try {
+    const out = await runOrcaCli(['tab', 'create', '--url', 'about:blank', '--focus', ...where, '--json'], 12_000)
+    const parsed = JSON.parse(out)
+    return typeof parsed?.result?.browserPageId === 'string' ? parsed.result.browserPageId : null
+  } catch {
+    return null
+  }
+}
+
+export async function focusBrowserTab(pageId: string, worktree?: string): Promise<void> {
+  const where = worktree ? ['--worktree', `path:${worktree}`] : []
+  await runOrcaCli(['tab', 'switch', '--page', pageId, ...where, '--focus', '--json'], 10_000)
+  await new Promise(resolve => setTimeout(resolve, 100))
+}
+
+export async function closeBrowserTab(pageId: string, worktree?: string): Promise<void> {
+  const where = worktree ? ['--worktree', `path:${worktree}`] : []
+  await runOrcaCli(['tab', 'close', '--page', pageId, ...where, '--json'], 10_000).catch(() => {})
+}
+
 /**
- * Manages reusable Orca browser tabs keyed by logical slot (e.g. `devtools:<ws>`, `preview:<ws>`).
+ * Manages reusable Orca browser tabs keyed by logical slot (e.g. `devtools:<ws>`, `output:<ws>`, `preview:<ws>`).
  * Switching DevTools pages navigates the existing tab in-place instead of opening tab after tab.
  */
 export class OrcaBrowserTabs {
   private pages = new Map<string, string>()
+
+  async isSlotOpen(slot: string, worktree?: string): Promise<boolean> {
+    const existingId = this.pages.get(slot)
+    if (!existingId) return false
+    const where = worktree ? ['--worktree', `path:${worktree}`] : []
+    try {
+      const tabs = parseTabList(await runOrcaCli(['tab', 'list', ...where, '--json'], 8_000))
+      if (tabs.some(t => t.browserPageId === existingId)) return true
+    } catch {
+      // ignore
+    }
+    this.pages.delete(slot)
+    return false
+  }
+
+  /** Navigates an already-open slot tab in the background without stealing focus or creating a new tab. */
+  async navigateIfOpen(slot: string, url: string, worktree?: string, title?: string): Promise<boolean> {
+    const existingId = this.pages.get(slot)
+    if (!existingId) return false
+    const where = worktree ? ['--worktree', `path:${worktree}`] : []
+    try {
+      const tabs = parseTabList(await runOrcaCli(['tab', 'list', ...where, '--json'], 8_000))
+      if (!tabs.some(t => t.browserPageId === existingId)) {
+        this.pages.delete(slot)
+        return false
+      }
+      await runOrcaCli(['goto', '--url', url, '--page', existingId, ...where, '--json'], 15_000)
+      if (title) void setTabTitle(existingId, worktree, title).catch(() => {})
+      return true
+    } catch {
+      return false
+    }
+  }
 
   async open(opts: {
     slot: string
@@ -176,8 +231,7 @@ export class OrcaBrowserTabs {
     title?: string
     mode: DevToolsTabMode
     split?: 'right' | 'down' | 'left' | 'up'
-    anchorFile?: string | null
-    fallbackFile?: string | null
+    beforeCreate?: () => Promise<void>
   }): Promise<{ reused: boolean; pageId: string | null }> {
     const where = opts.worktree ? ['--worktree', `path:${opts.worktree}`] : []
     const existingId = opts.mode === 'new-tab' ? undefined : this.pages.get(opts.slot)
@@ -198,9 +252,7 @@ export class OrcaBrowserTabs {
     }
 
     const splitDir = opts.split ?? (opts.mode === 'split-reuse' || opts.mode === 'new-tab' ? 'right' : undefined)
-    if (splitDir && opts.worktree) {
-      await focusFirstPane({ worktree: opts.worktree, knownFile: opts.anchorFile, fallbackFile: opts.fallbackFile })
-    }
+    if (opts.beforeCreate) await opts.beforeCreate()
     const createArgs = [
       'tab',
       'create',
@@ -363,16 +415,14 @@ export async function listOrcaAttachedEmulators(worktree?: string): Promise<Orca
 export async function attachOrcaEmulator(
   deviceId: string,
   worktree?: string,
-  opts: { splitRight?: boolean; anchorFile?: string | null; fallbackFile?: string | null } = {}
+  opts: { splitRight?: boolean; beforeSplit?: () => Promise<void> } = {}
 ): Promise<void> {
   if (!deviceId || /[\0\r\n]/.test(deviceId)) throw new Error('Invalid emulator device id.')
   const where = worktree ? ['--worktree', `path:${worktree}`] : []
   let placeholderPageId: string | null = null
 
   if (opts.splitRight) {
-    if (worktree) {
-      await focusFirstPane({ worktree, knownFile: opts.anchorFile, fallbackFile: opts.fallbackFile })
-    }
+    if (opts.beforeSplit) await opts.beforeSplit()
     try {
       const out = await runOrcaCli(
         ['tab', 'create', '--url', 'about:blank', '--split', 'right', '--focus', ...where, '--json'],

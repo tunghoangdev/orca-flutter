@@ -306,6 +306,8 @@ export interface Snapshot {
   orcaAttachedEmulators: OrcaEmulatorSession[]
   /** Mirrors the autoAttachEmulatorOnRun setting so the Run tab can toggle it in 1 click. */
   autoAttachEmulatorOnRun: boolean
+  /** Mirrors the autoOpenDevToolsOnRun setting so the Run tab can toggle it in 1 click. */
+  autoOpenDevToolsOnRun: boolean
   /** Mirrors the headlessScrcpyOnAttach setting so the Devices tab can toggle it in 1 click. */
   headlessScrcpyOnAttach: boolean
 }
@@ -353,7 +355,8 @@ export function emptySnapshot(): Snapshot {
     devToolsExtensions: [],
     orcaEmulators: [],
     orcaAttachedEmulators: [],
-    autoAttachEmulatorOnRun: false,
+    autoAttachEmulatorOnRun: true,
+    autoOpenDevToolsOnRun: true,
     headlessScrcpyOnAttach: true
   }
 }

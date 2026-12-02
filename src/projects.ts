@@ -74,6 +74,7 @@ export interface ToolSettings {
   autoOpenOutput?: boolean
   splitRightOrcaEmulator?: boolean
   autoAttachEmulatorOnRun?: boolean
+  autoOpenDevToolsOnRun?: boolean
   headlessScrcpyOnAttach?: boolean
   headlessScrcpyArgs?: string
   devToolsTabMode?: 'reuse' | 'split-reuse' | 'new-tab'

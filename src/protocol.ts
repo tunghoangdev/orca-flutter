@@ -23,7 +23,7 @@ declare module 'orca' {
     'tools.refreshOrcaEmulators': { input: Selection; output: Ok }
     'tools.attachOrcaEmulator': { input: Selection & { deviceId?: string }; output: Ok }
     'tools.detachOrcaEmulator': { input: Selection & { deviceId: string; shutdown?: boolean }; output: Ok }
-    'tools.setSetting': { input: { key: 'autoAttachEmulatorOnRun' | 'headlessScrcpyOnAttach'; value: boolean }; output: Ok }
+    'tools.setSetting': { input: { key: 'autoAttachEmulatorOnRun' | 'autoOpenDevToolsOnRun' | 'headlessScrcpyOnAttach'; value: boolean }; output: Ok }
     'tools.enablePlatform': { input: Selection & { platform: string }; output: Ok }
     'tools.widgetTree': { input: Selection; output: { root: WidgetNode | null } }
     'tools.toggle': { input: Selection & { toggle: DebugToggle; enabled: boolean }; output: Ok }

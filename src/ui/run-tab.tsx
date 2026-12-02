@@ -137,10 +137,17 @@ export function RunTab({ project, session }: { project?: Project; session?: Sess
           />
           <Checkbox
             label="Open target device in Orca Emulator on Run"
-            description="Automatically attaches your Android/iOS target into Orca (split right) when starting the app."
+            description="Opens full-height Mobile Emulator on the far right when starting the app."
             checked={state.autoAttachEmulatorOnRun}
             disabled={disabled}
             onChange={checked => void actions.setSetting('autoAttachEmulatorOnRun', checked)}
+          />
+          <Checkbox
+            label="Open DevTools (Network) on Run"
+            description="Opens DevTools beside your main pane and above Output, auto-connecting to the app."
+            checked={state.autoOpenDevToolsOnRun}
+            disabled={disabled}
+            onChange={checked => void actions.setSetting('autoOpenDevToolsOnRun', checked)}
           />
           <Collapsible title="Advanced" description={advancedSummary(run)}>
             <Stack gap="sm">
