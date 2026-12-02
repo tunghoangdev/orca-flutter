@@ -291,6 +291,7 @@ export class FlutterTools {
       formatOnSave: settings.formatOnSave === true,
       analyzeOnSave: settings.analyzeOnSave !== false,
       autoOpenOutput: settings.autoOpenOutput !== false,
+      splitRightOrcaEmulator: settings.splitRightOrcaEmulator !== false,
       devToolsTabMode: (tabMode === 'reuse' || tabMode === 'new-tab' ? tabMode : 'split-reuse') as DevToolsTabMode
     }
   }
@@ -526,12 +527,18 @@ export class FlutterTools {
       targetId = opts.deviceId
     }
     if (!targetId) throw new Error('Select an iOS simulator or Android device/emulator to attach to Orca Emulator.')
-    const tools = resolveTools(project, workspace, await this.settings())
+    const toolSettings = await this.settings()
+    const env = await this.toolEnv(toolSettings)
+    const tools = resolveTools(project, workspace, toolSettings, env)
     const knownDevice = this.devices.get(this.deviceCacheKey(tools))?.devices.find(d => d.id === targetId)
     if (knownDevice && knownDevice.platformType && !['android', 'ios'].includes(knownDevice.platformType)) {
       throw new Error(`Orca Emulator supports iOS and Android devices (${knownDevice.name} is ${knownDevice.platformType}).`)
     }
-    await cliAttachOrcaEmulator(targetId, workspace.path)
+    const existingAttached = await listOrcaAttachedEmulators(workspace.path).catch(() => [])
+    const alreadyAttached = existingAttached.some(s => s.deviceUdid === targetId)
+    await cliAttachOrcaEmulator(targetId, workspace.path, {
+      splitRight: toolSettings.splitRightOrcaEmulator !== false && !alreadyAttached
+    })
     await this.loadOrcaEmulators(workspace)
     // Refresh Flutter devices & SDK immediately so the attached device is ready to Run without clicking Refresh.
     await this.refresh(selection).catch(() => {})

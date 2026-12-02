@@ -72,6 +72,7 @@ export interface ToolSettings {
   formatOnSave?: boolean
   analyzeOnSave?: boolean
   autoOpenOutput?: boolean
+  splitRightOrcaEmulator?: boolean
   devToolsTabMode?: 'reuse' | 'split-reuse' | 'new-tab'
 }
 

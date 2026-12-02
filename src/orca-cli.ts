@@ -259,10 +259,35 @@ export async function listOrcaAttachedEmulators(worktree?: string): Promise<Orca
   return parseOrcaAttachedSessions(stdout)
 }
 
-export async function attachOrcaEmulator(deviceId: string, worktree?: string): Promise<void> {
+export async function attachOrcaEmulator(
+  deviceId: string,
+  worktree?: string,
+  opts: { splitRight?: boolean } = {}
+): Promise<void> {
   if (!deviceId || /[\0\r\n]/.test(deviceId)) throw new Error('Invalid emulator device id.')
   const where = worktree ? ['--worktree', `path:${worktree}`] : []
-  await runOrcaCli(['emulator', 'attach', deviceId, ...where, '--focus', '--json'], 60_000)
+  let placeholderPageId: string | null = null
+
+  if (opts.splitRight) {
+    try {
+      const out = await runOrcaCli(
+        ['tab', 'create', '--url', 'about:blank', '--split', 'right', '--focus', ...where, '--json'],
+        15_000
+      )
+      const parsed = JSON.parse(out)
+      placeholderPageId = typeof parsed?.result?.browserPageId === 'string' ? parsed.result.browserPageId : null
+    } catch {
+      placeholderPageId = null
+    }
+  }
+
+  try {
+    await runOrcaCli(['emulator', 'attach', deviceId, ...where, '--focus', '--json'], 60_000)
+  } finally {
+    if (placeholderPageId) {
+      await runOrcaCli(['tab', 'close', '--page', placeholderPageId, ...where, '--json'], 10_000).catch(() => {})
+    }
+  }
 }
 
 export async function detachOrcaEmulator(deviceId: string, worktree?: string, shutdown = false): Promise<void> {

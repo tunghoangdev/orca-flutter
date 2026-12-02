@@ -4,7 +4,7 @@
   "id": "flutter-studio",
   "publisher": "tunghoangdev",
   "name": "Flutter & Dart Studio",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "VS Code-grade Flutter & Dart support for Orca: run configurations, hot reload & format on save, clickable Problems with line navigation, in-Orca reusable DevTools tab, widget inspector, tests, builds, packages and devices.",
   "author": {
     "name": "tunghoangdev",
@@ -266,6 +266,13 @@
         "type": "boolean",
         "default": true,
         "description": "Automatically opens (or reuses) a live App Output Debug Console tab split down whenever you run or attach a Flutter app."
+      },
+      {
+        "key": "splitRightOrcaEmulator",
+        "title": "Split right when attaching Orca Emulator",
+        "type": "boolean",
+        "default": true,
+        "description": "Opens a right split pane before attaching a new Orca Emulator device so it appears beside your editor."
       },
       {
         "key": "devToolsTabMode",
