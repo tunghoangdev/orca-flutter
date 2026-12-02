@@ -71,6 +71,97 @@ async function setTabTitle(pageId: string, worktree: string | undefined, title: 
   }
 }
 
+/** Extracts the first (leftmost/topmost) terminal handle from `orca terminal list --include-visual-layouts --json`. */
+function findFirstTerminalHandle(stdout: string): string | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stdout)
+  } catch {
+    return null
+  }
+  const result = (parsed as { result?: { visualLayouts?: unknown[]; terminals?: { handle?: string }[] } })?.result
+  const walk = (node: unknown): string | null => {
+    if (!node || typeof node !== 'object') return null
+    const n = node as Record<string, unknown>
+    if (n.type === 'terminal' && typeof n.handle === 'string') return n.handle
+    if (n.type === 'group' && Array.isArray(n.tabs)) {
+      for (const t of n.tabs) {
+        const hit = walk((t as Record<string, unknown>)?.panes)
+        if (hit) return hit
+      }
+    }
+    if (n.first) {
+      const hit = walk(n.first)
+      if (hit) return hit
+    }
+    if (Array.isArray(n.children)) {
+      for (const child of n.children) {
+        const hit = walk(child)
+        if (hit) return hit
+      }
+    }
+    if (n.panes) return walk(n.panes)
+    return null
+  }
+  const layouts = result?.visualLayouts
+  if (Array.isArray(layouts) && layouts.length > 0) {
+    const hit = walk((layouts[0] as Record<string, unknown>)?.root)
+    if (hit) return hit
+  }
+  const firstTerm = result?.terminals?.[0]?.handle
+  return typeof firstTerm === 'string' && firstTerm ? firstTerm : null
+}
+
+/**
+ * Moves Orca's active focus back to the primary (first/leftmost) pane before splitting,
+ * so `--split right` (DevTools / Start Device) and `--split down` (Output) always split
+ * against the first pane instead of splitting whichever rightmost pane happened to be focused.
+ */
+export async function focusFirstPane(opts: {
+  worktree?: string
+  knownFile?: string | null
+  fallbackFile?: string | null
+}): Promise<boolean> {
+  if (!opts.worktree) return false
+  const where = ['--worktree', `path:${opts.worktree}`]
+
+  // 1. If we know the exact file the user was editing/opening in the primary editor pane, focus it directly.
+  if (opts.knownFile) {
+    try {
+      await runOrcaCli(['file', 'open', opts.knownFile, ...where, '--focus', '--json'], 8_000)
+      await new Promise(resolve => setTimeout(resolve, 120))
+      return true
+    } catch {
+      // fall through
+    }
+  }
+
+  // 2. Otherwise check if the first pane is a terminal (e.g. main agent/shell tab) and focus it without opening extra files.
+  try {
+    const out = await runOrcaCli(['terminal', 'list', ...where, '--include-visual-layouts', '--json'], 8_000)
+    const handle = findFirstTerminalHandle(out)
+    if (handle) {
+      await runOrcaCli(['terminal', 'switch', '--terminal', handle, '--json'], 8_000)
+      await new Promise(resolve => setTimeout(resolve, 120))
+      return true
+    }
+  } catch {
+    // fall through
+  }
+
+  // 3. Fallback: focus the project's entrypoint file (e.g. lib/main.dart) in the editor pane.
+  if (opts.fallbackFile) {
+    try {
+      await runOrcaCli(['file', 'open', opts.fallbackFile, ...where, '--focus', '--json'], 8_000)
+      await new Promise(resolve => setTimeout(resolve, 120))
+      return true
+    } catch {
+      // ignore
+    }
+  }
+  return false
+}
+
 /**
  * Manages reusable Orca browser tabs keyed by logical slot (e.g. `devtools:<ws>`, `preview:<ws>`).
  * Switching DevTools pages navigates the existing tab in-place instead of opening tab after tab.
@@ -85,6 +176,8 @@ export class OrcaBrowserTabs {
     title?: string
     mode: DevToolsTabMode
     split?: 'right' | 'down' | 'left' | 'up'
+    anchorFile?: string | null
+    fallbackFile?: string | null
   }): Promise<{ reused: boolean; pageId: string | null }> {
     const where = opts.worktree ? ['--worktree', `path:${opts.worktree}`] : []
     const existingId = opts.mode === 'new-tab' ? undefined : this.pages.get(opts.slot)
@@ -105,6 +198,9 @@ export class OrcaBrowserTabs {
     }
 
     const splitDir = opts.split ?? (opts.mode === 'split-reuse' || opts.mode === 'new-tab' ? 'right' : undefined)
+    if (splitDir && opts.worktree) {
+      await focusFirstPane({ worktree: opts.worktree, knownFile: opts.anchorFile, fallbackFile: opts.fallbackFile })
+    }
     const createArgs = [
       'tab',
       'create',
@@ -267,13 +363,16 @@ export async function listOrcaAttachedEmulators(worktree?: string): Promise<Orca
 export async function attachOrcaEmulator(
   deviceId: string,
   worktree?: string,
-  opts: { splitRight?: boolean } = {}
+  opts: { splitRight?: boolean; anchorFile?: string | null; fallbackFile?: string | null } = {}
 ): Promise<void> {
   if (!deviceId || /[\0\r\n]/.test(deviceId)) throw new Error('Invalid emulator device id.')
   const where = worktree ? ['--worktree', `path:${worktree}`] : []
   let placeholderPageId: string | null = null
 
   if (opts.splitRight) {
+    if (worktree) {
+      await focusFirstPane({ worktree, knownFile: opts.anchorFile, fallbackFile: opts.fallbackFile })
+    }
     try {
       const out = await runOrcaCli(
         ['tab', 'create', '--url', 'about:blank', '--split', 'right', '--focus', ...where, '--json'],

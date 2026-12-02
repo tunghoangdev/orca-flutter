@@ -134,6 +134,8 @@ export class FlutterTools {
   private lastSelection: Selection | null = null
   private focusedIsFlutter = false
   private lastLaunch = new Map<string, 'run' | 'attach'>()
+  /** Most recently opened/saved workspace-relative file per workspace, used to anchor splits to the primary editor pane. */
+  private lastWorkspaceFile = new Map<string, string>()
 
   constructor(private orca: OrcaWorkerApi) {
     this.outputServer = new OutputConsoleServer({
@@ -646,6 +648,15 @@ export class FlutterTools {
     this.changed(workspace.id)
   }
 
+  private async primaryAnchorFiles(selection: Selection, project: Project): Promise<{ anchorFile: string | null; fallbackFile: string | null }> {
+    const anchorFile = this.lastWorkspaceFile.get(selection.workspaceId) ?? null
+    const opts = await this.savedOptions(selection).catch(() => null)
+    const target = opts?.target || 'lib/main.dart'
+    const candidate = project.relativePath === '.' ? target : `${project.relativePath}/${target}`
+    const fallbackFile = existsSync(path.join(project.path, target)) ? candidate : null
+    return { anchorFile, fallbackFile }
+  }
+
   /** Attaches (and boots if needed) an iOS simulator, Android emulator or Android device into Orca's Emulator view. */
   async attachOrcaEmulator(selection: Selection, deviceId?: string): Promise<string> {
     const { workspace, project } = await this.selected(selection)
@@ -688,8 +699,10 @@ export class FlutterTools {
 
     const existingAttached = await listOrcaAttachedEmulators(workspace.path).catch(() => [])
     const alreadyAttached = existingAttached.some(s => s.deviceUdid === targetId)
+    const anchors = await this.primaryAnchorFiles(selection, project)
     await cliAttachOrcaEmulator(targetId, workspace.path, {
-      splitRight: toolSettings.splitRightOrcaEmulator !== false && !alreadyAttached
+      splitRight: toolSettings.splitRightOrcaEmulator !== false && !alreadyAttached,
+      ...anchors
     })
     await this.loadOrcaEmulators(workspace)
     // Refresh Flutter devices & SDK immediately so the attached device is ready to Run without clicking Refresh.
@@ -1182,6 +1195,7 @@ export class FlutterTools {
     const resolved = path.isAbsolute(file) ? path.resolve(file) : path.resolve(workspace.path, file)
     if (!inside(workspace.path, resolved)) throw new Error('Only files inside this workspace can be opened.')
     const relativePath = path.relative(workspace.path, resolved).split(path.sep).join('/')
+    this.lastWorkspaceFile.set(workspace.id, relativePath)
     await openEditorAt({
       workspacePath: workspace.path,
       relativePath,
@@ -1346,7 +1360,7 @@ export class FlutterTools {
     if (typeof page !== 'string' || !/^[A-Za-z0-9_-]+$/.test(page)) {
       throw new Error(`Invalid DevTools page: ${String(page)}`)
     }
-    const { workspace } = await this.selected(selection)
+    const { workspace, project } = await this.selected(selection)
     const settings = await this.settings()
     const mode: DevToolsTabMode = forceNewTab ? 'new-tab' : (settings.devToolsTabMode ?? 'split-reuse')
     const session = this.sessions.get(sessionKey(selection.workspaceId, selection.projectPath))
@@ -1368,12 +1382,14 @@ export class FlutterTools {
     }
     if (!targetUrl) throw new Error('Could not build DevTools URL.')
 
+    const anchors = await this.primaryAnchorFiles(selection, project)
     const res = await this.browserTabs.open({
       slot: `devtools:${workspace.id}`,
       url: targetUrl,
       worktree: workspace.path,
       title: pageTitle(page),
-      mode
+      mode,
+      ...anchors
     })
     return res.reused ? `Switched DevTools tab to ${page}` : `Opened DevTools (${page}) inside Orca`
   }
@@ -1383,13 +1399,15 @@ export class FlutterTools {
     const { workspace, project } = await this.selected(selection)
     const key = sessionKey(selection.workspaceId, selection.projectPath)
     const url = await this.outputServer.urlFor(key)
+    const anchors = await this.primaryAnchorFiles(selection, project)
     const res = await this.browserTabs.open({
       slot: `output:${workspace.id}`,
       url,
       worktree: workspace.path,
       title: `Flutter Output · ${project.name}`,
       mode: 'split-reuse',
-      split: 'down'
+      split: 'down',
+      ...anchors
     })
     return res.reused ? 'Focused Flutter Output tab' : 'Opened Flutter Output (split down)'
   }
@@ -1400,13 +1418,15 @@ export class FlutterTools {
     const settings = await this.settings()
     const mode: DevToolsTabMode = settings.devToolsTabMode ?? 'split-reuse'
 
+    const anchors = await this.primaryAnchorFiles(selection, project)
     if (this.preview && this.preview.child.exitCode === null && this.preview.workspacePath === workspace.path) {
       await this.browserTabs.open({
         slot: `preview:${workspace.id}`,
         url: this.preview.url,
         worktree: workspace.path,
         title: 'Flutter Widget Preview',
-        mode
+        mode,
+        ...anchors
       })
       return 'Focused Widget Preview tab'
     }
@@ -1476,7 +1496,8 @@ export class FlutterTools {
       url,
       worktree: workspace.path,
       title: 'Flutter Widget Preview',
-      mode
+      mode,
+      ...anchors
     })
     return 'Opened Widget Preview inside Orca'
   }
@@ -1549,6 +1570,9 @@ export class FlutterTools {
 
     // Schedule debounced hot reload & analyze right after the save lands on disk.
     if (workspace && isLocal(workspace)) {
+      if (inside(workspace.path, event.path)) {
+        this.lastWorkspaceFile.set(workspace.id, path.relative(workspace.path, event.path).split(path.sep).join('/'))
+      }
       const selection = this.selectionForSavedFile(workspace, event.path)
       if (settings.hotReloadOnSave) {
         clearTimeout(this.saveReloadTimer)
@@ -1845,6 +1869,7 @@ export class FlutterTools {
     }
     this.projectCache.delete(workspaceId)
     this.orcaEmulatorCache.delete(workspaceId)
+    this.lastWorkspaceFile.delete(workspaceId)
     this.browserTabs.forgetSlot(`devtools:${workspaceId}`)
     this.browserTabs.forgetSlot(`preview:${workspaceId}`)
     this.browserTabs.forgetSlot(`output:${workspaceId}`)
