@@ -4,7 +4,7 @@
   "id": "flutter-studio",
   "publisher": "tunghoangdev",
   "name": "Flutter & Dart Studio",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "VS Code-grade Flutter & Dart support for Orca: run configurations, hot reload & format on save, clickable Problems with line navigation, in-Orca reusable DevTools tab, widget inspector, tests, builds, packages and devices.",
   "author": {
     "name": "tunghoangdev",
@@ -53,8 +53,7 @@
       },
       {
         "id": "flutter.run",
-        "title": "Flutter: Run selected configuration",
-        "when": "workspace"
+        "title": "Flutter: Run selected configuration"
       },
       {
         "id": "flutter.runProfile",
@@ -78,33 +77,27 @@
       },
       {
         "id": "flutter.reload",
-        "title": "Flutter: Hot reload",
-        "when": "workspace"
+        "title": "Flutter: Hot reload"
       },
       {
         "id": "flutter.restart",
-        "title": "Flutter: Hot restart",
-        "when": "workspace"
+        "title": "Flutter: Hot restart"
       },
       {
         "id": "flutter.stop",
-        "title": "Flutter: Stop app",
-        "when": "workspace"
+        "title": "Flutter: Stop app"
       },
       {
         "id": "flutter.nextDevice",
-        "title": "Flutter: Next device",
-        "when": "workspace"
+        "title": "Flutter: Next device"
       },
       {
         "id": "flutter.openDevTools",
-        "title": "Flutter: Open DevTools (in Orca)",
-        "when": "workspace"
+        "title": "Flutter: Open DevTools (in Orca)"
       },
       {
         "id": "flutter.openOutput",
-        "title": "Flutter: Open App Output (Split Down)",
-        "when": "workspace"
+        "title": "Flutter: Open App Output (Split Down)"
       },
       {
         "id": "flutter.widgetPreview",
@@ -113,8 +106,7 @@
       },
       {
         "id": "flutter.attachEmulator",
-        "title": "Flutter: Attach device to Orca Emulator",
-        "when": "workspace"
+        "title": "Flutter: Attach device to Orca Emulator"
       },
       {
         "id": "flutter.screenshot",
@@ -128,8 +120,7 @@
       },
       {
         "id": "dart.analyze",
-        "title": "Dart: Analyze & refresh Problems",
-        "when": "workspace"
+        "title": "Dart: Analyze & refresh Problems"
       },
       {
         "id": "dart.test",

@@ -8,7 +8,7 @@ let tools: FlutterTools | undefined
 const ok = { ok: true as const }
 let guard: ((error: unknown) => void) | undefined
 
-export default async function activate(orca: OrcaWorkerApi): Promise<void> {
+export default function activate(orca: OrcaWorkerApi): void {
   guard = error => {
     try {
       orca.log(`Unexpected error: ${error instanceof Error ? error.stack ?? error.message : String(error)}`)
@@ -21,7 +21,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   const service = new FlutterTools(orca)
   tools = service
-  await service.init()
+  // Start env + stale-pid init in background so all panel handlers and commands register synchronously on activate.
+  void service.init().catch(err => orca.log(`Init warning: ${String(err)}`))
 
   const { handle } = orca.panels
 
@@ -75,11 +76,17 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const command = (
     id: string,
     action: (selection: Awaited<ReturnType<FlutterTools['paletteSelection']>>) => Promise<unknown>,
-    done: string | ((result: unknown) => string)
+    done: string | ((result: unknown) => string),
+    preferActive = false
   ) =>
     orca.commands.register(id, async () => {
-      const result = await action(await service.paletteSelection())
-      return typeof done === 'function' ? done(result) : done
+      try {
+        const result = await action(await service.paletteSelection(preferActive))
+        return typeof done === 'function' ? done(result) : done
+      } catch (error) {
+        orca.log(`Command ${id} failed: ${error instanceof Error ? error.message : String(error)}`)
+        throw error
+      }
     })
 
   const panelHint = 'Open the Flutter & Dart panel for details.'
@@ -89,20 +96,27 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   command('flutter.runProfile', selection => service.runSaved(selection, 'profile'), `Flutter app starting in profile mode. ${panelHint}`)
   command('flutter.runRelease', selection => service.runSaved(selection, 'release'), `Flutter app starting in release mode. ${panelHint}`)
   command('flutter.attach', selection => service.attachSaved(selection), `Attaching to the running app. ${panelHint}`)
-  command('flutter.rerun', selection => service.rerun(selection), `Rerunning Flutter app. ${panelHint}`)
-  command('flutter.openDevTools', selection => service.openDevTools(selection, 'inspector'), res => String(res))
-  command('flutter.openOutput', selection => service.openOutputTab(selection), res => String(res))
+  command('flutter.rerun', selection => service.rerun(selection), `Rerunning Flutter app. ${panelHint}`, true)
+  command('flutter.openDevTools', selection => service.openDevTools(selection, 'inspector'), res => String(res), true)
+  command('flutter.openOutput', selection => service.openOutputTab(selection), res => String(res), true)
   command('flutter.widgetPreview', selection => service.widgetPreview(selection), res => String(res))
   command('flutter.attachEmulator', selection => service.attachOrcaEmulator(selection), res => String(res))
-  command('flutter.screenshot', selection => service.screenshot(selection), 'Screenshot requested; it opens when saved.')
-  command('flutter.copyVmServiceUri', selection => service.copyUri(selection, 'vm'), res => String(res))
+  command('flutter.screenshot', selection => service.screenshot(selection), 'Screenshot requested; it opens when saved.', true)
+  command('flutter.copyVmServiceUri', selection => service.copyUri(selection, 'vm'), res => String(res), true)
   command('flutter.copyDtdUri', selection => service.copyUri(selection, 'dtd'), res => String(res))
   command('flutter.openInXcode', selection => service.openExternalIde(selection, 'xcode'), res => String(res))
   command('flutter.openInAndroidStudio', selection => service.openExternalIde(selection, 'android-studio'), res => String(res))
-  orca.commands.register('flutter.nextDevice', async () => `Run target: ${await service.nextDevice(await service.paletteSelection())}`)
+  orca.commands.register('flutter.nextDevice', async () => {
+    try {
+      return `Run target: ${await service.nextDevice(await service.paletteSelection())}`
+    } catch (error) {
+      orca.log(`Command flutter.nextDevice failed: ${error instanceof Error ? error.message : String(error)}`)
+      throw error
+    }
+  })
 
   for (const action of ['reload', 'restart', 'stop'] as const) {
-    command(`flutter.${action}`, selection => service.control(selection, action), `Flutter ${action} requested.`)
+    command(`flutter.${action}`, selection => service.control(selection, action), `Flutter ${action} requested.`, true)
   }
 
   command('dart.analyze', selection => service.analyze(selection), res => {

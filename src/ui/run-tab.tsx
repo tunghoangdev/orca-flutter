@@ -87,32 +87,22 @@ export function RunTab({ project, session }: { project?: Project; session?: Sess
           </Button>
           {canAttachEmulator ? (
             <Button size="md" variant="outline" icon="layers" tooltip="Attach & show target device in Orca Emulator (split right)" disabled={disabled} onPress={() => actions.attachOrcaEmulator(run.deviceId)}>
-              Orca Emulator
+              Emulator
             </Button>
           ) : null}
         </Row>
       ) : (
-        <Card title={`${session!.projectName} · ${session!.mode}`} description={session!.message}>
-          <Stack gap="sm">
-            <Row gap="xs" wrap>
-              <Button size="sm" variant="solid" tone="accent" icon="terminal" tooltip="Focus split-down Flutter Output console" disabled={disabled} onPress={actions.openOutput}>
-                Output
-              </Button>
-              <Button size="sm" variant="outline" icon="search" tooltip="Open DevTools inside Orca (split right)" disabled={disabled || !session!.inspectable} onPress={() => actions.openDevTools('inspector')}>
-                DevTools
-              </Button>
-              {canAttachEmulator ? (
-                <Button size="sm" variant="outline" icon="layers" tooltip="Focus device in Orca Emulator" disabled={disabled} onPress={() => actions.attachOrcaEmulator(run.deviceId)}>
-                  Emulator
-                </Button>
-              ) : null}
-              <Button size="sm" variant="outline" icon="refresh" tooltip="Stop and run again" disabled={disabled} onPress={actions.rerun}>
-                Rerun
-              </Button>
-            </Row>
-            <Text muted size="xs">Reload, Restart &amp; Stop are on the bottom Status Bar and Output tab header.</Text>
-          </Stack>
-        </Card>
+        <Stack gap="xs">
+          <Row gap="xs" wrap>
+            <Button size="md" variant="solid" tone="accent" icon="terminal" tooltip="Focus split-down Flutter Output console" disabled={disabled} onPress={actions.openOutput}>
+              Output
+            </Button>
+            <Button size="md" variant="outline" icon="refresh" tooltip="Stop and run again" disabled={disabled} onPress={actions.rerun}>
+              Rerun
+            </Button>
+          </Row>
+          <Text muted size="xs">{session!.message}</Text>
+        </Stack>
       )}
 
       {!isRunning && session && session.status === 'failed' ? (

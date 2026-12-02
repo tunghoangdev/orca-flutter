@@ -1642,28 +1642,63 @@ export class FlutterTools {
     this.startJob(selection, `Create emulator ${name}`, { executable: avdmanager, args: ['create', 'avd', '--name', name, '--package', imageId], cwd: project.path }, 'no\n')
   }
 
-  async paletteSelection(): Promise<Selection> {
-    const workspace = await this.focused(await this.workspaces())
-    if (!workspace) throw new Error('Focus a workspace with a Dart or Flutter project, or pick it in the Flutter & Dart panel.')
-    const selected = this.lastSelection?.workspaceId === workspace.id ? this.lastSelection : (await this.snapshot({ workspaceId: workspace.id })).selection
-    if (!selected) throw new Error('No Dart or Flutter project was found in the focused workspace.')
-    return selected
+  async paletteSelection(preferActiveSession = false): Promise<Selection> {
+    if (preferActiveSession) {
+      const running = [...this.sessions.values()].find(session => active(session.state))
+      if (running) return { workspaceId: running.state.workspaceId, projectPath: running.state.projectPath }
+    }
+    const allWorkspaces = await this.workspaces()
+    const workspace = await this.focused(allWorkspaces)
+    if (workspace) {
+      const selected =
+        this.lastSelection?.workspaceId === workspace.id
+          ? this.lastSelection
+          : (await this.snapshot({ workspaceId: workspace.id })).selection
+      if (selected) return selected
+    }
+    if (this.lastSelection && allWorkspaces.some(w => w.id === this.lastSelection!.workspaceId)) {
+      return this.lastSelection
+    }
+    // Last fallback: pick the most recently active local workspace that contains a Flutter/Dart project.
+    const recentLocal = [...allWorkspaces]
+      .filter(isLocal)
+      .sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
+    for (const candidate of recentLocal) {
+      const snap = await this.snapshot({ workspaceId: candidate.id })
+      if (snap.selection) return snap.selection
+    }
+    throw new Error('No Dart or Flutter project was found. Open a Flutter workspace first.')
   }
 
   async runSaved(selection: Selection, mode?: RunOptions['mode']): Promise<void> {
-    const options = await this.savedOptions(selection)
+    let options = await this.savedOptions(selection)
+    if (!options.deviceId) {
+      await this.refresh(selection).catch(() => {})
+      options = await this.savedOptions(selection)
+    }
     await this.run(selection, mode ? { ...options, mode } : options)
   }
 
   async attachSaved(selection: Selection): Promise<void> {
-    await this.run(selection, await this.savedOptions(selection), 'attach')
+    let options = await this.savedOptions(selection)
+    if (!options.deviceId) {
+      await this.refresh(selection).catch(() => {})
+      options = await this.savedOptions(selection)
+    }
+    await this.run(selection, options, 'attach')
   }
 
   async nextDevice(selection: Selection): Promise<string> {
     const { workspace, project } = await this.selected(selection)
-    const tools = resolveTools(project, workspace, await this.settings())
-    const devices = this.devices.get(this.deviceCacheKey(tools))?.devices ?? []
-    if (!devices.length) throw new Error('No devices known yet. Refresh devices first.')
+    const toolSettings = await this.settings()
+    const env = await this.toolEnv(toolSettings)
+    const tools = resolveTools(project, workspace, toolSettings, env)
+    const cacheKey = this.deviceCacheKey(tools)
+    if (!this.devices.has(cacheKey)) {
+      await this.refresh(selection).catch(() => {})
+    }
+    const devices = this.devices.get(cacheKey)?.devices ?? []
+    if (!devices.length) throw new Error('No devices found. Connect a phone or start an emulator.')
     const options = await this.savedOptions(selection)
     const next = devices[(devices.findIndex(device => device.id === options.deviceId) + 1) % devices.length]
     await this.saveOptions(selection, { ...options, deviceId: next.id })
