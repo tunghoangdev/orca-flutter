@@ -70,6 +70,22 @@ export interface Emulator {
   platform: string
 }
 
+export interface OrcaEmulatorDevice {
+  backend: 'ios' | 'android'
+  id: string
+  name: string
+  state: string
+  detail: string
+  osVersion: string | null
+  apiLevel: string | null
+}
+
+export interface OrcaEmulatorSession {
+  backend: 'ios' | 'android'
+  deviceUdid: string
+  streamUrl: string | null
+}
+
 export interface AndroidImage {
   id: string
   label: string
@@ -284,6 +300,10 @@ export interface Snapshot {
   enablablePlatforms: string[]
   /** Package-provided DevTools extensions discovered in .dart_tool/package_config.json. */
   devToolsExtensions: string[]
+  /** Devices/simulators/AVDs discoverable via `orca emulator devices`. */
+  orcaEmulators: OrcaEmulatorDevice[]
+  /** Devices currently attached to Orca's built-in Emulator view (`orca emulator list`). */
+  orcaAttachedEmulators: OrcaEmulatorSession[]
 }
 
 export const defaultOptions: RunOptions = {
@@ -326,6 +346,8 @@ export function emptySnapshot(): Snapshot {
     tests: null,
     problems: emptyProblems(),
     enablablePlatforms: [],
-    devToolsExtensions: []
+    devToolsExtensions: [],
+    orcaEmulators: [],
+    orcaAttachedEmulators: []
   }
 }

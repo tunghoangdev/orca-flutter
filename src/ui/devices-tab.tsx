@@ -1,6 +1,8 @@
-// Devices tab: connected devices, enable missing platforms, emulators/simulators, GPS location, create Android AVD.
+// Devices tab: connected devices, Orca Emulator in-app screen attach/detach, enable missing platforms,
+// Flutter emulators/simulators, GPS location, and creating Android AVDs.
 import { Badge, Button, Card, Collapsible, Grid, Input, Link, List, ListItem, read, Row, Select, set, Stack, Text } from 'orca'
-import { actions, busy, emulatorId, emulatorName, imageId, latitude, locationDevice, longitude, options, snapshot } from './state.ts'
+import type { OrcaEmulatorDevice } from '../types.ts'
+import { actions, busy, emulatorId, emulatorName, imageId, latitude, locationDevice, longitude, options, orcaEmulatorId, snapshot } from './state.ts'
 
 const places: [string, string, string][] = [
   ['Ho Chi Minh City', '10.7769', '106.7009'],
@@ -12,6 +14,101 @@ const places: [string, string, string][] = [
   ['Zurich', '47.3769', '8.5417'],
   ['Sydney', '-33.8688', '151.2093']
 ]
+
+function orcaDeviceLabel(dev: OrcaEmulatorDevice): string {
+  const meta = dev.osVersion
+    ? `Android ${dev.osVersion}${dev.apiLevel ? ` (API ${dev.apiLevel})` : ''}`
+    : dev.detail || dev.backend.toUpperCase()
+  return `${dev.name} · ${meta} · ${dev.state}`
+}
+
+function OrcaEmulatorCard({ idle }: { idle: boolean }) {
+  const state = read(snapshot)
+  const attachedSet = new Set(state.orcaAttachedEmulators.map(s => s.deviceUdid))
+  const selectedId = read(orcaEmulatorId)
+  const selectedDev = state.orcaEmulators.find(d => d.id === selectedId)
+
+  return (
+    <Card
+      title="Orca Emulator (in-app screen)"
+      description="Attach any iOS Simulator, Android AVD or Android device directly into Orca's built-in Emulator tab."
+    >
+      <Stack gap="sm">
+        {state.orcaAttachedEmulators.length > 0 ? (
+          <Stack gap="xs">
+            <Text size="xs" weight="semibold" muted>Attached in this workspace</Text>
+            {state.orcaAttachedEmulators.map(sess => {
+              const matched = state.orcaEmulators.find(d => d.id === sess.deviceUdid)
+              const label = matched ? `${matched.name} (${sess.backend})` : `${sess.deviceUdid} (${sess.backend})`
+              return (
+                <Row key={sess.deviceUdid} gap="xs" justify="between" align="center" wrap>
+                  <Row gap="xs" align="center">
+                    <Badge tone="success">attached</Badge>
+                    <Text size="sm" weight="medium">{label}</Text>
+                  </Row>
+                  <Row gap="xs">
+                    <Button size="xs" variant="outline" icon="layers" disabled={!idle} onPress={() => actions.attachOrcaEmulator(sess.deviceUdid)}>
+                      Focus
+                    </Button>
+                    <Button size="xs" variant="outline" icon="close" disabled={!idle} onPress={() => actions.detachOrcaEmulator(sess.deviceUdid, false)}>
+                      Detach
+                    </Button>
+                    <Button size="xs" variant="outline" tone="danger" icon="stop" disabled={!idle} onPress={() => actions.detachOrcaEmulator(sess.deviceUdid, true)}>
+                      Shutdown
+                    </Button>
+                  </Row>
+                </Row>
+              )
+            })}
+          </Stack>
+        ) : null}
+
+        {state.orcaEmulators.length > 0 ? (
+          <Stack gap="sm">
+            <Select
+              label="Simulator / Device"
+              value={selectedId}
+              placeholder="Choose a device to attach"
+              disabled={!idle}
+              options={state.orcaEmulators.map(dev => ({
+                value: dev.id,
+                label: `${attachedSet.has(dev.id) ? '● ' : ''}${orcaDeviceLabel(dev)}`
+              }))}
+              onChange={value => set(orcaEmulatorId, value)}
+            />
+            <Row gap="sm" wrap>
+              <Button
+                size="sm"
+                variant="solid"
+                tone="accent"
+                icon="layers"
+                disabled={!idle || !selectedId}
+                onPress={() => actions.attachOrcaEmulator(selectedId)}
+              >
+                {selectedId && attachedSet.has(selectedId) ? 'Focus in Orca Emulator' : 'Attach to Orca Emulator'}
+              </Button>
+              {selectedDev && selectedDev.state === 'booted' ? (
+                <Button size="sm" variant="outline" icon="check" disabled={!idle} onPress={() => actions.useDevice(selectedDev.id)}>
+                  Set as Run target
+                </Button>
+              ) : null}
+              <Button size="sm" variant="outline" icon="refresh" disabled={!idle} onPress={actions.refreshOrcaEmulators}>
+                Reload list
+              </Button>
+            </Row>
+          </Stack>
+        ) : (
+          <Row gap="sm" justify="between" align="center">
+            <Text muted size="xs">Load iOS Simulators, Android AVDs &amp; connected devices via `orca emulator`.</Text>
+            <Button size="sm" variant="outline" icon="refresh" disabled={!idle} onPress={actions.refreshOrcaEmulators}>
+              Scan Orca Emulators
+            </Button>
+          </Row>
+        )}
+      </Stack>
+    </Card>
+  )
+}
 
 function Location() {
   const state = read(snapshot)
@@ -57,13 +154,16 @@ export function DevicesTab() {
   const idle = !read(busy) && !!state.selection
   const disabled = !idle || state.jobs.some(job => job.status === 'running')
   const target = read(options).deviceId
-  const targetName = state.devices.find(device => device.id === target)?.name
+  const targetDevice = state.devices.find(device => device.id === target)
+  const targetCanAttach = !!targetDevice && (targetDevice.platformType === 'android' || targetDevice.platformType === 'ios')
   const runningEmulatorIds = new Set(state.devices.map(d => d.emulatorId).filter(Boolean))
   const offlineEmulators = state.emulators.filter(e => !runningEmulatorIds.has(e.id))
 
   return (
     <Stack gap="md">
-      <Card title="Connected devices" description="Click any device to make it the active run target.">
+      <OrcaEmulatorCard idle={idle} />
+
+      <Card title="Connected Flutter devices" description="Click any device to make it the active Flutter run target.">
         <Stack gap="sm">
           {state.devices.length ? (
             <List label="Connected devices">
@@ -80,11 +180,18 @@ export function DevicesTab() {
               ))}
             </List>
           ) : (
-            <Text muted size="sm">No devices found yet. Connect a phone with USB debugging, start an emulator, then refresh.</Text>
+            <Text muted size="sm">No devices found yet. Attach a simulator above, connect a phone with USB debugging, then refresh.</Text>
           )}
-          <Row gap="sm" justify="between" align="center">
-            {target ? <Badge tone="accent">{`Target: ${targetName ?? target}`}</Badge> : <Text muted size="xs">Select a device as run target.</Text>}
-            <Button size="sm" variant="outline" icon="refresh" disabled={!idle} onPress={actions.refresh}>Refresh</Button>
+          <Row gap="sm" justify="between" align="center" wrap>
+            {target ? <Badge tone="accent">{`Target: ${targetDevice?.name ?? target}`}</Badge> : <Text muted size="xs">Select a device as run target.</Text>}
+            <Row gap="xs">
+              {targetCanAttach ? (
+                <Button size="sm" variant="outline" icon="layers" tooltip="Attach this target device in Orca Emulator" disabled={!idle} onPress={() => actions.attachOrcaEmulator(target)}>
+                  Show in Orca
+                </Button>
+              ) : null}
+              <Button size="sm" variant="outline" icon="refresh" disabled={!idle} onPress={actions.refresh}>Refresh</Button>
+            </Row>
           </Row>
         </Stack>
       </Card>
@@ -106,39 +213,37 @@ export function DevicesTab() {
         </Card>
       ) : null}
 
-      <Card title="Emulators & simulators">
-        <Stack gap="sm">
-          <Select
-            label="Emulator"
-            value={read(emulatorId)}
-            placeholder={offlineEmulators.length || state.emulators.length ? 'Choose an emulator' : 'Refresh to find emulators'}
-            disabled={disabled}
-            options={(offlineEmulators.length ? offlineEmulators : state.emulators).map(emulator => ({
-              value: emulator.id,
-              label: `${emulator.name} · ${emulator.platform}`
-            }))}
-            onChange={value => set(emulatorId, value)}
-          />
-          <Button size="sm" variant="outline" icon="play" disabled={disabled || !read(emulatorId)} onPress={actions.launchEmulator}>
-            Launch emulator
-          </Button>
-          <Text muted size="xs">When it has booted, refresh to see it under Connected devices.</Text>
-        </Stack>
-      </Card>
-
-      <Location />
-
-      <Collapsible title="Create Android emulator" description="From a system image already installed on this computer.">
-        <Stack gap="sm">
-          <Grid minItemWidth="sm" gap="sm">
-            <Input label="Name" value={read(emulatorName)} maxLength={50} disabled={disabled} onChange={value => set(emulatorName, value)} />
-            <Select label="System image" value={read(imageId)} placeholder="No installed images" disabled={disabled} options={state.images.map(image => ({ value: image.id, label: image.label }))} onChange={value => set(imageId, value)} />
-          </Grid>
-          <Button size="sm" variant="outline" icon="add" disabled={disabled || !read(imageId) || !read(emulatorName)} onPress={actions.createEmulator}>Create emulator</Button>
-          <Text muted size="xs">Install images and accept their licenses in Android Studio’s SDK Manager.</Text>
-          <Link href="https://developer.android.com/studio/run/managing-avds">Android virtual device setup</Link>
+      <Collapsible title="Flutter emulators & AVD manager" description="Launch via flutter emulators or create an Android emulator from installed images.">
+        <Stack gap="md">
+          <Stack gap="sm">
+            <Select
+              label="Emulator"
+              value={read(emulatorId)}
+              placeholder={offlineEmulators.length || state.emulators.length ? 'Choose an emulator' : 'Refresh to find emulators'}
+              disabled={disabled}
+              options={(offlineEmulators.length ? offlineEmulators : state.emulators).map(emulator => ({
+                value: emulator.id,
+                label: `${emulator.name} · ${emulator.platform}`
+              }))}
+              onChange={value => set(emulatorId, value)}
+            />
+            <Button size="sm" variant="outline" icon="play" disabled={disabled || !read(emulatorId)} onPress={actions.launchEmulator}>
+              Launch via Flutter
+            </Button>
+          </Stack>
+          <Stack gap="sm">
+            <Text size="sm" weight="medium">Create Android emulator</Text>
+            <Grid minItemWidth="sm" gap="sm">
+              <Input label="Name" value={read(emulatorName)} maxLength={50} disabled={disabled} onChange={value => set(emulatorName, value)} />
+              <Select label="System image" value={read(imageId)} placeholder="No installed images" disabled={disabled} options={state.images.map(image => ({ value: image.id, label: image.label }))} onChange={value => set(imageId, value)} />
+            </Grid>
+            <Button size="sm" variant="outline" icon="add" disabled={disabled || !read(imageId) || !read(emulatorName)} onPress={actions.createEmulator}>Create emulator</Button>
+            <Link href="https://developer.android.com/studio/run/managing-avds">Android virtual device setup</Link>
+          </Stack>
         </Stack>
       </Collapsible>
+
+      <Location />
     </Stack>
   )
 }

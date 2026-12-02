@@ -20,6 +20,9 @@ declare module 'orca' {
     'tools.cancel': { input: Selection & { jobId: string }; output: Ok }
     'tools.launchEmulator': { input: Selection & { emulatorId: string }; output: Ok }
     'tools.createEmulator': { input: Selection & { name: string; imageId: string }; output: Ok }
+    'tools.refreshOrcaEmulators': { input: Selection; output: Ok }
+    'tools.attachOrcaEmulator': { input: Selection & { deviceId?: string }; output: Ok }
+    'tools.detachOrcaEmulator': { input: Selection & { deviceId: string; shutdown?: boolean }; output: Ok }
     'tools.enablePlatform': { input: Selection & { platform: string }; output: Ok }
     'tools.widgetTree': { input: Selection; output: { root: WidgetNode | null } }
     'tools.toggle': { input: Selection & { toggle: DebugToggle; enabled: boolean }; output: Ok }

@@ -11,7 +11,15 @@ import { capture, ManagedProcess, parseEmulators, parseToolJson, spawnSpec, tail
 import { discoverProjects, inside, installedImages, isFvmSdk, projectAt, resolveTools, sessionKey, validateRunOptions, type Toolchain, type ToolSettings } from './projects.ts'
 import { discoverDevToolsExtensions, enablablePlatforms, formatDartSource, parseAnalyzeMachine, platformTypeOf, SUPPORTED_PLATFORMS } from './analyze.ts'
 import { buildDevToolsPageUrl, killStalePids, killTree, startTooling, type ToolingHandle } from './dtd.ts'
-import { copyToClipboard, openEditorAt, OrcaBrowserTabs } from './orca-cli.ts'
+import {
+  attachOrcaEmulator as cliAttachOrcaEmulator,
+  copyToClipboard,
+  detachOrcaEmulator as cliDetachOrcaEmulator,
+  listOrcaAttachedEmulators,
+  listOrcaEmulatorDevices,
+  openEditorAt,
+  OrcaBrowserTabs
+} from './orca-cli.ts'
 import { releaseChecks } from './release.ts'
 import { findTestFiles, lcovPercent, TestTree } from './tests.ts'
 import { parseOutdated, pubArgs, type PubAction } from './pub.ts'
@@ -36,6 +44,8 @@ import {
   type DumpKind,
   type Emulator,
   type Job,
+  type OrcaEmulatorDevice,
+  type OrcaEmulatorSession,
   type PackageInfo,
   type PlatformOverride,
   type ProblemsState,
@@ -101,6 +111,7 @@ export class FlutterTools {
   private problemCache = new Map<string, ProblemsState>()
   private analyzeSeq = new Map<string, number>()
   private devices = new Map<string, DeviceCache>()
+  private orcaEmulatorCache = new Map<string, { devices: OrcaEmulatorDevice[]; attached: OrcaEmulatorSession[]; loaded: boolean }>()
   private browserTabs = new OrcaBrowserTabs()
   private tooling: Promise<WorkspaceTooling> | null = null
   private preview: PreviewProcess | null = null
@@ -329,6 +340,11 @@ export class FlutterTools {
       snapshot.enablablePlatforms = enablablePlatforms(project.path, types)
     }
     snapshot.devToolsExtensions = discoverDevToolsExtensions(project.path)
+    const orcaEmu = this.orcaEmulatorCache.get(workspace.id)
+    if (orcaEmu) {
+      snapshot.orcaEmulators = orcaEmu.devices
+      snapshot.orcaAttachedEmulators = orcaEmu.attached
+    }
     snapshot.sessions = [...this.sessions.values()]
       .filter(session => session.state.workspaceId === workspace.id)
       .map(session => ({ ...session.state }))
@@ -414,8 +430,61 @@ export class FlutterTools {
     if (!opts.deviceId && cache.devices.length > 0) {
       await this.saveOptions(selection, { ...opts, deviceId: cache.devices[0].id })
     }
+    await this.loadOrcaEmulators(workspace)
     this.changed(workspace.id)
     return this.snapshot(selection)
+  }
+
+  private async loadOrcaEmulators(workspace: Workspace): Promise<void> {
+    const [devices, attached] = await Promise.all([
+      listOrcaEmulatorDevices(workspace.path).catch(() => null),
+      listOrcaAttachedEmulators(workspace.path).catch(() => null)
+    ])
+    const prev = this.orcaEmulatorCache.get(workspace.id)
+    this.orcaEmulatorCache.set(workspace.id, {
+      devices: devices ?? prev?.devices ?? [],
+      attached: attached ?? prev?.attached ?? [],
+      loaded: true
+    })
+  }
+
+  async refreshOrcaEmulators(selection: Selection): Promise<void> {
+    const { workspace } = await this.selected(selection)
+    await this.loadOrcaEmulators(workspace)
+    this.changed(workspace.id)
+  }
+
+  /** Attaches (and boots if needed) an iOS simulator, Android emulator or Android device into Orca's Emulator view. */
+  async attachOrcaEmulator(selection: Selection, deviceId?: string): Promise<string> {
+    const { workspace, project } = await this.selected(selection)
+    let targetId = typeof deviceId === 'string' && deviceId.trim() ? deviceId.trim() : ''
+    if (!targetId) {
+      const opts = await this.savedOptions(selection)
+      targetId = opts.deviceId
+    }
+    if (!targetId) throw new Error('Select an iOS simulator or Android device/emulator to attach to Orca Emulator.')
+    const tools = resolveTools(project, workspace, await this.settings())
+    const knownDevice = this.devices.get(this.deviceCacheKey(tools))?.devices.find(d => d.id === targetId)
+    if (knownDevice && knownDevice.platformType && !['android', 'ios'].includes(knownDevice.platformType)) {
+      throw new Error(`Orca Emulator supports iOS and Android devices (${knownDevice.name} is ${knownDevice.platformType}).`)
+    }
+    await cliAttachOrcaEmulator(targetId, workspace.path)
+    await this.loadOrcaEmulators(workspace)
+    const label =
+      this.orcaEmulatorCache.get(workspace.id)?.devices.find(d => d.id === targetId)?.name ??
+      knownDevice?.name ??
+      targetId
+    this.changed(workspace.id)
+    return `Attached ${label} in Orca Emulator`
+  }
+
+  async detachOrcaEmulator(selection: Selection, deviceId: string, shutdown = false): Promise<string> {
+    const { workspace } = await this.selected(selection)
+    if (typeof deviceId !== 'string' || !deviceId.trim()) throw new Error('Missing emulator device id.')
+    await cliDetachOrcaEmulator(deviceId.trim(), workspace.path, shutdown)
+    await this.loadOrcaEmulators(workspace)
+    this.changed(workspace.id)
+    return shutdown ? `Shut down ${deviceId}` : `Detached ${deviceId} from Orca Emulator`
   }
 
   /** Runs `dart analyze --format=machine` in the background and populates the Problems tab (clickable to file:line:col). */
@@ -1409,6 +1478,7 @@ export class FlutterTools {
       if (job.workspaceId === workspaceId && job.status === 'running') { job.status = 'cancelled'; this.processes.get(job.id)?.stop() }
     }
     this.projectCache.delete(workspaceId)
+    this.orcaEmulatorCache.delete(workspaceId)
     this.browserTabs.forgetSlot(`devtools:${workspaceId}`)
     this.browserTabs.forgetSlot(`preview:${workspaceId}`)
   }

@@ -79,6 +79,8 @@ export function RunTab({ project, session }: { project?: Project; session?: Sess
   const run = read(options)
   const disabled = !!read(busy) || !state.selection
   const locked = disabled || active(session)
+  const targetDevice = state.devices.find(device => device.id === run.deviceId)
+  const canAttachEmulator = !!targetDevice && (targetDevice.platformType === 'android' || targetDevice.platformType === 'ios')
   if (project?.kind !== 'flutter') {
     return <Callout title="Dart package" icon="info">Use Problems, Tests, Checks and Packages for this package. Run, Build and Inspector need a Flutter project.</Callout>
   }
@@ -86,11 +88,18 @@ export function RunTab({ project, session }: { project?: Project; session?: Sess
     <Stack gap="md">
       <Controls session={session} locked={locked} />
       {!active(session) ? (
-        <Row gap="sm" align="center" justify="between">
-          <Text muted size="xs">App already running on the device?</Text>
-          <Button size="sm" variant="outline" icon="link" tooltip="flutter attach: hot reload and inspector for an already-running app" disabled={locked || !run.deviceId} onPress={actions.attach}>
-            Attach
-          </Button>
+        <Row gap="xs" align="center" justify="between" wrap>
+          <Text muted size="xs">Quick actions</Text>
+          <Row gap="xs">
+            {canAttachEmulator ? (
+              <Button size="sm" variant="outline" icon="layers" tooltip="Attach & show this device in Orca's built-in Emulator tab" disabled={disabled} onPress={() => actions.attachOrcaEmulator(run.deviceId)}>
+                Orca Emulator
+              </Button>
+            ) : null}
+            <Button size="sm" variant="outline" icon="link" tooltip="flutter attach: hot reload and inspector for an already-running app" disabled={locked || !run.deviceId} onPress={actions.attach}>
+              Attach
+            </Button>
+          </Row>
         </Row>
       ) : (
         <Row gap="xs" wrap>
@@ -103,6 +112,11 @@ export function RunTab({ project, session }: { project?: Project; session?: Sess
           <Button size="sm" variant="outline" icon="file-text" tooltip="Open Logging in Orca DevTools tab" disabled={disabled || !session?.inspectable} onPress={() => actions.openDevTools('logging')}>
             Logging
           </Button>
+          {canAttachEmulator ? (
+            <Button size="sm" variant="outline" icon="layers" tooltip="Attach & focus device screen in Orca Emulator" disabled={disabled} onPress={() => actions.attachOrcaEmulator(run.deviceId)}>
+              Emulator
+            </Button>
+          ) : null}
           <Button size="sm" variant="outline" icon="refresh" tooltip="Stop and start again with the same configuration" disabled={disabled} onPress={actions.rerun}>
             Rerun
           </Button>

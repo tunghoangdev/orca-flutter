@@ -4,6 +4,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { parseAnalyzeMachine, parseExtensionName, platformTypeOf, splitMachineLine } from './analyze.ts'
 import { buildDevToolsPageUrl, parseDevToolsLine, parseDtdLine } from './dtd.ts'
+import { parseOrcaAttachedSessions, parseOrcaEmulatorDevices } from './orca-cli.ts'
 import { runArgs, buildArgs, splitArgs } from './args.ts'
 import { defaultBuild, defaultOptions } from './types.ts'
 
@@ -66,6 +67,31 @@ test('platformTypeOf and parseExtensionName', () => {
   assert.equal(platformTypeOf('darwin'), 'macos')
   assert.equal(platformTypeOf('web-javascript'), 'web')
   assert.equal(parseExtensionName('name: provider\nissueTracker: https://example.com\n'), 'provider')
+})
+
+test('parseOrcaEmulatorDevices filters unavailable runtimes and sorts booted first', () => {
+  const sample = JSON.stringify({
+    ok: true,
+    result: [
+      { backend: 'ios', id: 'OLD', name: 'iPhone 15', state: 'shutdown', detail: 'com.apple.CoreSimulator.SimRuntime.iOS-17-0', isAvailable: false },
+      { backend: 'ios', id: 'IOS-1', name: 'iPhone 16', state: 'shutdown', detail: 'com.apple.CoreSimulator.SimRuntime.iOS-26-4', isAvailable: true },
+      { backend: 'android', id: '192.168.1.68:5555', name: 'SM_G986N', state: 'booted', detail: 'device', isAvailable: true, osVersion: '13', apiLevel: '33' }
+    ]
+  })
+  const parsed = parseOrcaEmulatorDevices(sample)
+  assert.equal(parsed.length, 2)
+  assert.equal(parsed[0].id, '192.168.1.68:5555')
+  assert.equal(parsed[0].osVersion, '13')
+  assert.equal(parsed[1].id, 'IOS-1')
+  assert.equal(parsed[1].detail, 'iOS 26.4')
+
+  const attached = parseOrcaAttachedSessions(
+    JSON.stringify({
+      ok: true,
+      result: { sessions: [{ worktreeId: 'ws', backend: 'android', deviceUdid: '192.168.1.68:5555', streamUrl: 'scrcpy://192.168.1.68:5555' }] }
+    })
+  )
+  assert.deepEqual(attached, [{ backend: 'android', deviceUdid: '192.168.1.68:5555', streamUrl: 'scrcpy://192.168.1.68:5555' }])
 })
 
 test('runArgs, buildArgs and splitArgs behave safely', () => {

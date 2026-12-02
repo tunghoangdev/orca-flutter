@@ -14,7 +14,7 @@ Plugin Flutter & Dart hợp nhất cho Orca, kết hợp quy trình chạy dự 
 | **Tests** | Test Tree (file → group → test), Run All / Run Failed / Run Single / Coverage %, click mở file đúng dòng test. |
 | **Packages** | `pub outdated --json`, bảng version, Upgrade compatible / major, Add (direct & dev), Remove, Edit `pubspec.yaml`. |
 | **Build** | Build `apk / appbundle / ipa / ios / web / linux / macos / windows` kèm kiểm tra Android/iOS signing trước khi build release. |
-| **Devices** | Chọn device, đổi device nhanh trên Status Bar, bật nền tảng còn thiếu cho project (`Enable <platform>`), Launch Emulator, Create Android AVD, giả lập GPS Location. |
+| **Devices & Orca Emulator** | Attach trực tiếp iOS Simulator, Android AVD hoặc thiết bị Android vào **Orca Emulator** (`orca emulator attach / kill / shutdown`) chỉ bằng 1 click từ tab Devices, tab Run hoặc Command Palette. Chọn device, đổi device nhanh trên Status Bar, bật nền tảng còn thiếu (`Enable <platform>`), Create Android AVD, giả lập GPS Location. |
 
 ## Cài đặt vào Orca
 

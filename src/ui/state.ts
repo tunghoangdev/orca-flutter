@@ -28,6 +28,7 @@ export const toast = atom('toast', '')
 export const loading = atom(true)
 export const configName = atom('configName', '')
 export const emulatorId = atom('emulator', '')
+export const orcaEmulatorId = atom('orcaEmulator', '')
 export const emulatorName = atom('emulatorName', 'flutter_dev')
 export const imageId = atom('image', '')
 export const widgetRoot = atom<WidgetNode | null>(null)
@@ -62,6 +63,7 @@ export function applySnapshot(value: Snapshot): void {
   set(snapshot, value)
   if (value.selection) set(workspaceId, value.selection.workspaceId)
   if (!value.emulators.some(emulator => emulator.id === read(emulatorId))) set(emulatorId, value.emulators[0]?.id ?? '')
+  if (!value.orcaEmulators.some(dev => dev.id === read(orcaEmulatorId))) set(orcaEmulatorId, value.orcaEmulators[0]?.id ?? '')
   if (!value.images.some(image => image.id === read(imageId))) set(imageId, value.images[0]?.id ?? '')
 }
 
@@ -124,6 +126,13 @@ export const actions = {
   refresh: () => perform('Refreshing devices', async () => applySnapshot(await plugin.request('tools.refresh', selection(), { signal, timeoutMs: 120_000 }))),
   launchEmulator: () => perform('Launching emulator', () => plugin.request('tools.launchEmulator', { ...selection(), emulatorId: read(emulatorId) }, { signal })),
   createEmulator: () => perform('Creating emulator', () => plugin.request('tools.createEmulator', { ...selection(), name: read(emulatorName), imageId: read(imageId) }, { signal })),
+  refreshOrcaEmulators: () => perform('Loading Orca emulators', () => plugin.request('tools.refreshOrcaEmulators', selection(), { signal, timeoutMs: 30_000 })),
+  attachOrcaEmulator: (deviceId?: string) =>
+    perform('Attaching Orca Emulator', () => plugin.request('tools.attachOrcaEmulator', { ...selection(), deviceId }, { signal, timeoutMs: 90_000 })),
+  detachOrcaEmulator: (deviceId: string, shutdown = false) =>
+    perform(shutdown ? 'Shutting down emulator' : 'Detaching emulator', () =>
+      plugin.request('tools.detachOrcaEmulator', { ...selection(), deviceId, shutdown }, { signal, timeoutMs: 45_000 })
+    ),
   enablePlatform: (platform: string) => perform(`Enabling ${platform}`, () => plugin.request('tools.enablePlatform', { ...selection(), platform }, { signal, timeoutMs: 60_000 })),
   widgetTree: () => perform('Reading widget tree', async () => set(widgetRoot, (await plugin.request('tools.widgetTree', selection(), { signal, timeoutMs: 60_000 })).root)),
   toggle: (toggle: DebugToggle, enabled: boolean) => perform('Updating debug option', () => plugin.request('tools.toggle', { ...selection(), toggle, enabled }, { signal })),

@@ -3,7 +3,7 @@
 // 2. Opening DevTools & Widget Preview INSIDE Orca browser tabs, REUSING a single tab instead of spamming new tabs.
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import type { DevToolsTabMode } from './types.ts'
+import type { DevToolsTabMode, OrcaEmulatorDevice, OrcaEmulatorSession } from './types.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -178,4 +178,92 @@ export async function copyToClipboard(text: string): Promise<void> {
     child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`${cmd} exited with ${code}`))))
     child.stdin.end(text)
   })
+}
+
+// ---- Orca built-in Emulator (iOS Simulator / Android AVD & devices) ----
+
+/** Formats a readable runtime string (e.g. `com.apple.CoreSimulator.SimRuntime.iOS-26-4` -> `iOS 26.4`). */
+function formatRuntimeDetail(detail: string): string {
+  const ios = /SimRuntime\.([A-Za-z]+)-(\d+)-(\d+)/.exec(detail)
+  if (ios) return `${ios[1]} ${ios[2]}.${ios[3]}`
+  return detail
+}
+
+export function parseOrcaEmulatorDevices(stdout: string): OrcaEmulatorDevice[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stdout)
+  } catch {
+    return []
+  }
+  const raw = (parsed as { result?: unknown })?.result
+  if (!Array.isArray(raw)) return []
+  const devices: OrcaEmulatorDevice[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const row = item as Record<string, unknown>
+    if (row.isAvailable === false) continue
+    const backend = row.backend === 'ios' || row.backend === 'android' ? row.backend : null
+    if (!backend || typeof row.id !== 'string' || !row.id) continue
+    devices.push({
+      backend,
+      id: row.id,
+      name: typeof row.name === 'string' && row.name ? row.name : row.id,
+      state: typeof row.state === 'string' ? row.state : 'unknown',
+      detail: formatRuntimeDetail(typeof row.detail === 'string' ? row.detail : ''),
+      osVersion: typeof row.osVersion === 'string' ? row.osVersion : null,
+      apiLevel: typeof row.apiLevel === 'string' ? row.apiLevel : null
+    })
+  }
+  const rank = (state: string) => (state === 'booted' ? 0 : state === 'booting' ? 1 : 2)
+  return devices.sort((a, b) => rank(a.state) - rank(b.state) || a.backend.localeCompare(b.backend) || a.name.localeCompare(b.name))
+}
+
+export function parseOrcaAttachedSessions(stdout: string): OrcaEmulatorSession[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stdout)
+  } catch {
+    return []
+  }
+  const sessions = (parsed as { result?: { sessions?: unknown } })?.result?.sessions
+  if (!Array.isArray(sessions)) return []
+  const result: OrcaEmulatorSession[] = []
+  for (const item of sessions) {
+    if (!item || typeof item !== 'object') continue
+    const row = item as Record<string, unknown>
+    const backend = row.backend === 'ios' || row.backend === 'android' ? row.backend : null
+    if (!backend || typeof row.deviceUdid !== 'string' || !row.deviceUdid) continue
+    result.push({
+      backend,
+      deviceUdid: row.deviceUdid,
+      streamUrl: typeof row.streamUrl === 'string' && row.streamUrl ? row.streamUrl : null
+    })
+  }
+  return result
+}
+
+export async function listOrcaEmulatorDevices(worktree?: string): Promise<OrcaEmulatorDevice[]> {
+  const where = worktree ? ['--worktree', `path:${worktree}`] : []
+  const stdout = await runOrcaCli(['emulator', 'devices', ...where, '--json'], 20_000)
+  return parseOrcaEmulatorDevices(stdout)
+}
+
+export async function listOrcaAttachedEmulators(worktree?: string): Promise<OrcaEmulatorSession[]> {
+  const where = worktree ? ['--worktree', `path:${worktree}`] : []
+  const stdout = await runOrcaCli(['emulator', 'list', ...where, '--json'], 15_000)
+  return parseOrcaAttachedSessions(stdout)
+}
+
+export async function attachOrcaEmulator(deviceId: string, worktree?: string): Promise<void> {
+  if (!deviceId || /[\0\r\n]/.test(deviceId)) throw new Error('Invalid emulator device id.')
+  const where = worktree ? ['--worktree', `path:${worktree}`] : []
+  await runOrcaCli(['emulator', 'attach', deviceId, ...where, '--focus', '--json'], 60_000)
+}
+
+export async function detachOrcaEmulator(deviceId: string, worktree?: string, shutdown = false): Promise<void> {
+  if (!deviceId || /[\0\r\n]/.test(deviceId)) throw new Error('Invalid emulator device id.')
+  const where = worktree ? ['--worktree', `path:${worktree}`] : []
+  const sub = shutdown ? 'shutdown' : 'kill'
+  await runOrcaCli(['emulator', sub, '--device', deviceId, ...where, '--json'], 30_000)
 }

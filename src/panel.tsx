@@ -39,6 +39,7 @@ function openTab(value: string): void {
   if (!state.selection) return
   if (value === 'packages' && state.packages === null && state.packagesStatus === 'idle') void actions.checkPackages()
   if (value === 'problems' && state.problems.status === 'idle') void actions.analyze()
+  if (value === 'devices' && state.orcaEmulators.length === 0 && state.orcaAttachedEmulators.length === 0) void actions.refreshOrcaEmulators()
 }
 
 export default function Panel() {

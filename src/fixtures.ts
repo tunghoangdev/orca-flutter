@@ -27,7 +27,14 @@ export function previewSnapshot(): Snapshot {
     tests: { tree: [], counts: { idle: 0, running: 0, passed: 0, failed: 0, skipped: 0 }, running: false, log: '', coverage: null, startedAt: null, finishedAt: null },
     problems: emptyProblems(),
     enablablePlatforms: ['macos'],
-    devToolsExtensions: ['provider']
+    devToolsExtensions: ['provider'],
+    orcaEmulators: [
+      { backend: 'android', id: 'emulator-5554', name: 'Pixel 9 Pro API 35', state: 'booted', detail: 'device', osVersion: '15', apiLevel: '35' },
+      { backend: 'ios', id: '0EAF8CF4-D249-4246-BBAF-CEA3A254E393', name: 'iPhone 16', state: 'shutdown', detail: 'iOS 26.4', osVersion: null, apiLevel: null }
+    ],
+    orcaAttachedEmulators: [
+      { backend: 'android', deviceUdid: 'emulator-5554', streamUrl: 'scrcpy://emulator-5554' }
+    ]
   }
 }
 
