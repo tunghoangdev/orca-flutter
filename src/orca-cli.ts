@@ -2,23 +2,44 @@
 // 1. Opening files in Orca's editor at an exact 1-based line and column (`orca file open --line --column --focus`).
 // 2. Opening DevTools & Widget Preview INSIDE Orca browser tabs, REUSING a single tab instead of spamming new tabs.
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import path from 'node:path'
 import { promisify } from 'node:util'
 import { buildToolEnv } from './env.ts'
 import type { DevToolsTabMode, OrcaEmulatorDevice, OrcaEmulatorSession } from './types.ts'
 
 const execFileAsync = promisify(execFile)
 
-const ORCA_CLIS = [
-  process.env.ORCA_CLI,
-  '/Applications/Orca.app/Contents/Resources/bin/orca',
-  'orca'
-].filter((v): v is string => Boolean(v))
+function orcaCliCandidates(): string[] {
+  const winBins =
+    process.platform === 'win32'
+      ? [
+          process.env.LOCALAPPDATA
+            ? path.join(process.env.LOCALAPPDATA, 'Programs', 'orca', 'resources', 'bin', 'orca.exe')
+            : '',
+          process.env.ProgramFiles ? path.join(process.env.ProgramFiles, 'orca', 'resources', 'bin', 'orca.exe') : '',
+          'orca.exe'
+        ]
+      : []
+  const raw = [
+    process.env.ORCA_CLI,
+    ...winBins,
+    '/Applications/Orca.app/Contents/Resources/bin/orca',
+    'orca'
+  ].filter((v): v is string => Boolean(v))
+  const seen = new Set<string>()
+  return raw.filter(candidate => {
+    if (seen.has(candidate)) return false
+    seen.add(candidate)
+    return !path.isAbsolute(candidate) || existsSync(candidate)
+  })
+}
 
-/** Runs the `orca` CLI and returns stdout. Tries env, macOS bundle, then PATH. */
+/** Runs the `orca` CLI and returns stdout. Tries env, Windows/macOS install paths, then PATH. */
 export async function runOrcaCli(args: string[], timeout = 20_000): Promise<string> {
   let last: unknown
   const env = buildToolEnv()
-  for (const cli of ORCA_CLIS) {
+  for (const cli of orcaCliCandidates()) {
     try {
       const { stdout } = await execFileAsync(cli, args, { timeout, windowsHide: true, env })
       return stdout

@@ -2088,32 +2088,41 @@ export class FlutterTools {
     const tools = resolveTools(project, workspace, toolSettings, env)
     const cacheKey = this.deviceCacheKey(tools)
 
-    // Open the Devices picker immediately (like VS Code's device QuickPick) and scan
-    // connected USB/Wi-Fi devices + SDK emulators/simulators.
-    try {
-      await openPluginPanel()
-      this.orca.panels.post('tools.openTab', { tab: 'devices' })
-      setTimeout(() => { if (!this.disposed) this.orca.panels.post('tools.openTab', { tab: 'devices' }) }, 350)
-      await this.refresh(selection).catch(() => {})
-      const cache = this.devices.get(cacheKey)
-      const orcaCount = this.orcaEmulatorCache.get(workspace.id)?.devices.length ?? 0
-      const connectedCount = cache?.devices.length ?? 0
-      const sdkCount = Math.max(cache?.emulators.length ?? 0, orcaCount)
-      return `Opened Devices picker (${connectedCount} connected, ${sdkCount} SDK emulators)`
-    } catch {
-      // Fallback to cycling when panel cannot be opened via CLI.
-    }
+    // Switch any already-open Flutter & Dart panel to the Devices tab right away.
+    this.orca.panels.post('tools.openTab', { tab: 'devices' })
 
-    if (!this.devices.has(cacheKey)) {
-      await this.refresh(selection).catch(() => {})
+    const openPanelPromise = openPluginPanel()
+      .then(() => {
+        this.orca.panels.post('tools.openTab', { tab: 'devices' })
+        setTimeout(() => { if (!this.disposed) this.orca.panels.post('tools.openTab', { tab: 'devices' }) }, 350)
+        return true
+      })
+      .catch(error => {
+        this.orca.log(`Could not open plugin panel via CLI: ${error instanceof Error ? error.message : String(error)}`)
+        return false
+      })
+
+    // Kick off a full scan (USB / Wi-Fi connected devices + SDK emulators / simulators),
+    // bounding the command wait so slow SDK probes never trip Orca's command timeout.
+    const refreshPromise = this.refresh(selection).catch(error => {
+      this.orca.log(`Device scan warning: ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    })
+
+    const [panelOpened] = await Promise.all([
+      openPanelPromise,
+      Promise.race([refreshPromise, new Promise<void>(resolve => setTimeout(resolve, 6_000))])
+    ])
+
+    const cache = this.devices.get(cacheKey)
+    const orcaCount = this.orcaEmulatorCache.get(workspace.id)?.devices.length ?? 0
+    const connectedCount = cache?.devices.length ?? 0
+    const sdkCount = Math.max(cache?.emulators.length ?? 0, orcaCount)
+
+    if (panelOpened) {
+      return `Opened Devices picker (${connectedCount} connected, ${sdkCount} SDK emulators)`
     }
-    const devices = this.devices.get(cacheKey)?.devices ?? []
-    if (!devices.length) throw new Error('No devices found. Connect a phone or open the Devices tab to start an emulator.')
-    const options = await this.savedOptions(selection)
-    const next = devices[(devices.findIndex(device => device.id === options.deviceId) + 1) % devices.length]
-    await this.saveOptions(selection, { ...options, deviceId: next.id })
-    this.changed(workspace.id)
-    return next.name
+    return `Scanned devices (${connectedCount} connected, ${sdkCount} SDK emulators) — check Devices tab`
   }
 
   removeWorkspace(workspaceId: string): void {

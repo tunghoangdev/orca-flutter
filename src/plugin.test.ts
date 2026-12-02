@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { parseAnalyzeMachine, parseExtensionName, platformTypeOf, splitMachineLine } from './analyze.ts'
@@ -201,5 +202,77 @@ test('worker activates and registers every manifest command, hook and panel hand
     assert.ok(registeredHandlers.has('tools.openFile'))
   } finally {
     await deactivate()
+  }
+})
+
+test('flutter.nextDevice opens Devices tab and scans without throwing when no devices are connected', async () => {
+  const tmpDir = mkdtempSync(path.join(tmpdir(), 'orca-flutter-test-'))
+  writeFileSync(path.join(tmpDir, 'pubspec.yaml'), 'name: sample_app\ndependencies:\n  flutter:\n    sdk: flutter\n', 'utf8')
+  mkdirSync(path.join(tmpDir, 'lib'), { recursive: true })
+  const prevOrcaCli = process.env.ORCA_CLI
+  process.env.ORCA_CLI = path.join(tmpDir, 'nonexistent-orca-cli')
+
+  const commandHandlers = new Map<string, () => Promise<unknown>>()
+  const posted: { event: string; payload: unknown }[] = []
+  const store = new Map<string, unknown>()
+  const noopDispose = () => ({ dispose() {} })
+  const mockOrca: any = {
+    api: { major: 1, minor: 10 },
+    commands: {
+      register: (id: string, fn: () => Promise<unknown>) => {
+        commandHandlers.set(id, fn)
+        return noopDispose()
+      }
+    },
+    events: { on: () => noopDispose() },
+    hooks: { on: () => noopDispose() },
+    panels: {
+      handle: () => noopDispose(),
+      post: (event: string, payload: unknown) => { posted.push({ event, payload }) }
+    },
+    host: {
+      call: async (method: string) => {
+        if (method === 'workspace.list') {
+          return { workspaces: [{ id: 'ws-test', kind: 'folder', name: 'sample_app', path: tmpDir, branch: null, hostId: 'local' }] }
+        }
+        if (method === 'workspace.readContext') {
+          return { workspaceId: 'ws-test', branch: 'main', displayName: 'sample_app', terminals: [] }
+        }
+        if (method === 'settings.get') {
+          return { settings: { flutterSdkPath: path.join(tmpDir, 'missing-flutter-sdk') } }
+        }
+        return { ok: true }
+      },
+      has: () => true
+    },
+    storage: {
+      get: async (k: string) => store.get(k) ?? null,
+      set: async (k: string, v: unknown) => { store.set(k, v) },
+      delete: async (k: string) => { store.delete(k) },
+      keys: async () => [...store.keys()]
+    },
+    settings: { get: async () => undefined, set: async () => {} },
+    secrets: { get: async () => null, set: async () => {}, delete: async () => {} },
+    grantedCapabilities: ['workspace:read', 'workspace:write', 'storage:own', 'settings:own'],
+    log: () => {}
+  }
+
+  const { default: activate, deactivate } = await import('./worker.ts')
+  await activate(mockOrca)
+  try {
+    const handler = commandHandlers.get('flutter.nextDevice')
+    assert.ok(handler, 'flutter.nextDevice handler should be registered')
+    const result = await handler()
+    assert.equal(typeof result, 'string')
+    assert.ok(String(result).includes('Devices'), `Expected Devices message, got: ${String(result)}`)
+    assert.ok(
+      posted.some(p => p.event === 'tools.openTab' && (p.payload as { tab?: string })?.tab === 'devices'),
+      'Expected tools.openTab with tab=devices to be posted'
+    )
+  } finally {
+    if (prevOrcaCli === undefined) delete process.env.ORCA_CLI
+    else process.env.ORCA_CLI = prevOrcaCli
+    await deactivate()
+    rmSync(tmpDir, { recursive: true, force: true })
   }
 })
