@@ -21,7 +21,8 @@ export class FlutterSession {
     command: Command,
     readonly state: Session,
     private changed: () => void,
-    private onSessionState?: () => void
+    private onSessionState?: () => void,
+    private onLog?: (chunk: string) => void
   ) {
     this.process = new ManagedProcess(command, (chunk, stderr) => {
       if (stderr) { this.log(chunk); return }
@@ -57,6 +58,7 @@ export class FlutterSession {
 
   private log(text: string): void {
     this.state.logs = tail(this.state.logs, text)
+    this.onLog?.(text)
     this.changed()
   }
 

@@ -70,6 +70,7 @@ export interface ToolSettings {
   hotReloadOnSave?: boolean
   formatOnSave?: boolean
   analyzeOnSave?: boolean
+  autoOpenOutput?: boolean
   devToolsTabMode?: 'reuse' | 'split-reuse' | 'new-tab'
 }
 

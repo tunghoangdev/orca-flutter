@@ -6,7 +6,7 @@ Plugin Flutter & Dart hợp nhất cho Orca, kết hợp quy trình chạy dự 
 
 | Khu vực | Chi tiết |
 | --- | --- |
-| **Run** | Chạy `flutter run --machine` ngay trong panel (không mở tab terminal thừa), Hot Reload, Hot Restart, Stop, Attach, Rerun, Flavor, Entrypoint, `--dart-define`, `--dart-define-from-file`, lưu nhiều Run Configurations. |
+| **Run & Split-Down Output** | Chạy `flutter run --machine`, **tự động mở tab App Output Debug Console (`--split down`, tái sử dụng 1 tab)** với live streaming, tìm kiếm/lọc lỗi, nút Hot Reload/Restart/Stop/Clear và click stack trace nhảy đúng dòng code. Hỗ trợ Attach, Rerun, Flavor, Entrypoint, `--dart-define`, `--dart-define-from-file`, lưu nhiều Run Configurations. |
 | **Problems (như VS Code)** | Chạy `dart analyze --format=machine`, lọc theo mức độ (`Errors` / `Warnings` / `Info`), tìm kiếm theo tên file / mã lint / nội dung, xem dạng danh sách hoặc gom theo file. **Click vào lỗi → mở ngay file tại đúng dòng & cột (`--line --column`) trong Orca Editor.** Tự động phân tích lại khi lưu file `.dart`. |
 | **DevTools (mở trong Orca, tái sử dụng 1 tab)** | Chạy local DTD + DevTools Server (`--allow-embedding`), mở Inspector, Performance, CPU Profiler, Memory, Network, Logging, Debugger, App Size, Deep Links, DTD Tools và **DevTools Extensions** của package ngay trong Orca. Khi đổi trang DevTools, plugin **tái sử dụng chính tab DevTools đang mở** thay vì mở hàng loạt tab mới. |
 | **Inspector & Debug View** | Live Widget Tree (click/Enter nhảy tới đúng dòng code), Screenshot, Platform & Brightness Override, Select Widget, Debug Paint, Repaint Rainbow, Performance Overlay, Paint Baselines, Slow Animations, Debug Banner, Text Dumps. |

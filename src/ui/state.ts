@@ -140,6 +140,7 @@ export const actions = {
     perform('Opening file', () => plugin.request('tools.openFile', { ...selection(), file, line, column }, { signal })),
   openDevTools: (page: string, newTab = false) =>
     perform(`Opening DevTools (${page})`, () => plugin.request('tools.openDevTools', { ...selection(), page, newTab }, { signal, timeoutMs: 60_000 })),
+  openOutput: () => perform('Opening Output tab', () => plugin.request('tools.openOutput', selection(), { signal, timeoutMs: 30_000 })),
   widgetPreview: () => perform('Starting Widget Preview', () => plugin.request('tools.widgetPreview', selection(), { signal, timeoutMs: 180_000 })),
   copyUri: (kind: 'vm' | 'dtd') => perform('Copying URI', () => plugin.request('tools.copyUri', { ...selection(), kind }, { signal, timeoutMs: 60_000 })),
   openExternalIde: (ide: 'xcode' | 'android-studio') => perform('Opening external IDE', () => plugin.request('tools.openExternalIde', { ...selection(), ide }, { signal })),

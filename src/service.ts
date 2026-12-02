@@ -11,6 +11,7 @@ import { capture, ManagedProcess, parseEmulators, parseToolJson, spawnSpec, tail
 import { discoverProjects, inside, installedImages, isFvmSdk, projectAt, resolveTools, sessionKey, validateRunOptions, type Toolchain, type ToolSettings } from './projects.ts'
 import { discoverDevToolsExtensions, enablablePlatforms, formatDartSource, parseAnalyzeMachine, platformTypeOf, SUPPORTED_PLATFORMS } from './analyze.ts'
 import { buildDevToolsPageUrl, killStalePids, killTree, startTooling, type ToolingHandle } from './dtd.ts'
+import { OutputConsoleServer } from './output-server.ts'
 import {
   attachOrcaEmulator as cliAttachOrcaEmulator,
   copyToClipboard,
@@ -113,6 +114,7 @@ export class FlutterTools {
   private devices = new Map<string, DeviceCache>()
   private orcaEmulatorCache = new Map<string, { devices: OrcaEmulatorDevice[]; attached: OrcaEmulatorSession[]; loaded: boolean }>()
   private browserTabs = new OrcaBrowserTabs()
+  private outputServer: OutputConsoleServer
   private tooling: Promise<WorkspaceTooling> | null = null
   private preview: PreviewProcess | null = null
   private pending = new Set<string>()
@@ -125,7 +127,47 @@ export class FlutterTools {
   private lastSelection: Selection | null = null
   private lastLaunch = new Map<string, 'run' | 'attach'>()
 
-  constructor(private orca: OrcaWorkerApi) {}
+  constructor(private orca: OrcaWorkerApi) {
+    this.outputServer = new OutputConsoleServer({
+      getSession: key => {
+        const s = this.sessions.get(key)?.state
+        if (!s) return null
+        return {
+          title: s.projectName,
+          status: s.status,
+          mode: s.mode,
+          deviceId: s.deviceId,
+          message: s.message,
+          logs: s.logs
+        }
+      },
+      onControl: async (key, action) => {
+        const s = this.sessions.get(key)
+        if (!s || !active(s.state)) throw new Error('No running app for this output tab.')
+        if (action !== 'stop' && s.state.mode !== 'debug') throw new Error('Hot reload and restart require debug mode.')
+        await s.control(action)
+      },
+      onClearLogs: key => {
+        const s = this.sessions.get(key)
+        if (!s) return
+        s.state.logs = ''
+        this.changed(s.state.workspaceId)
+      },
+      onOpenLocation: async (key, file, line, column) => {
+        const s = this.sessions.get(key)?.state
+        if (!s) throw new Error('Session not found.')
+        const selection: Selection = { workspaceId: s.workspaceId, projectPath: s.projectPath }
+        let target = file.trim()
+        const pkgMatch = /^package:([a-zA-Z0-9_]+)\/(.+)$/.exec(target)
+        if (pkgMatch) {
+          if (pkgMatch[1] !== s.projectName) throw new Error(`Cannot open external package file: ${target}`)
+          target = `lib/${pkgMatch[2]}`
+        }
+        const fullRel = s.projectPath === '.' ? target : `${s.projectPath}/${target}`
+        await this.openFile(selection, fullRel, line, column)
+      }
+    })
+  }
 
   async init(): Promise<void> {
     try {
@@ -240,6 +282,7 @@ export class FlutterTools {
       hotReloadOnSave: settings.hotReloadOnSave !== false,
       formatOnSave: settings.formatOnSave === true,
       analyzeOnSave: settings.analyzeOnSave !== false,
+      autoOpenOutput: settings.autoOpenOutput !== false,
       devToolsTabMode: (tabMode === 'reuse' || tabMode === 'new-tab' ? tabMode : 'split-reuse') as DevToolsTabMode
     }
   }
@@ -544,7 +587,8 @@ export class FlutterTools {
         throw new Error('Run controls require a Flutter project. Problems, format and tests also work with Dart packages.')
       }
       const valid = await validateRunOptions(project, coerceOptions(options))
-      const tools = resolveTools(project, workspace, await this.settings())
+      const toolSettings = await this.settings()
+      const tools = resolveTools(project, workspace, toolSettings)
       const known = this.devices.get(this.deviceCacheKey(tools))?.devices ?? []
       if (!known.some(device => device.id === valid.deviceId)) {
         throw new Error('Refresh devices and select a connected device before running.')
@@ -584,11 +628,19 @@ export class FlutterTools {
         new FlutterSession(
           flutterCmd(tools, args, project.path),
           state,
-          () => this.changed(workspace.id),
-          () => void this.syncTooling()
+          () => {
+            this.changed(workspace.id)
+            this.outputServer.pushState(key)
+          },
+          () => void this.syncTooling(),
+          chunk => this.outputServer.pushLog(key, chunk)
         )
       )
+      this.outputServer.pushReset(key, state.logs)
       this.changed(workspace.id)
+      if (toolSettings.autoOpenOutput !== false) {
+        void this.openOutputTab(selection).catch(err => this.orca.log(`Auto-open output tab skipped: ${String(err)}`))
+      }
     } finally {
       this.starting.delete(key)
       if (reservedDevice) this.reservedDevices.delete(reservedDevice)
@@ -1076,6 +1128,22 @@ export class FlutterTools {
     return res.reused ? `Switched DevTools tab to ${page}` : `Opened DevTools (${page}) inside Orca`
   }
 
+  /** Opens (or reuses) a split-down live Flutter Output console tab for the selected project's session. */
+  async openOutputTab(selection: Selection): Promise<string> {
+    const { workspace, project } = await this.selected(selection)
+    const key = sessionKey(selection.workspaceId, selection.projectPath)
+    const url = await this.outputServer.urlFor(key)
+    const res = await this.browserTabs.open({
+      slot: `output:${workspace.id}`,
+      url,
+      worktree: workspace.path,
+      title: `Flutter Output · ${project.name}`,
+      mode: 'split-reuse',
+      split: 'down'
+    })
+    return res.reused ? 'Focused Flutter Output tab' : 'Opened Flutter Output (split down)'
+  }
+
   async widgetPreview(selection: Selection): Promise<string> {
     const { workspace, project } = await this.selected(selection)
     if (project.kind !== 'flutter') throw new Error('Widget Preview requires a Flutter project.')
@@ -1481,6 +1549,7 @@ export class FlutterTools {
     this.orcaEmulatorCache.delete(workspaceId)
     this.browserTabs.forgetSlot(`devtools:${workspaceId}`)
     this.browserTabs.forgetSlot(`preview:${workspaceId}`)
+    this.browserTabs.forgetSlot(`output:${workspaceId}`)
   }
 
   async dispose(): Promise<void> {
@@ -1488,6 +1557,7 @@ export class FlutterTools {
     clearTimeout(this.timer)
     clearTimeout(this.saveReloadTimer)
     clearTimeout(this.saveAnalyzeTimer)
+    this.outputServer.close()
     for (const run of this.testRuns.values()) run.process?.stop()
     for (const session of this.sessions.values()) session.dispose()
     for (const child of this.processes.values()) child.stop()

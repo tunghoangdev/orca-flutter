@@ -103,6 +103,9 @@ export function RunTab({ project, session }: { project?: Project; session?: Sess
         </Row>
       ) : (
         <Row gap="xs" wrap>
+          <Button size="sm" variant="outline" icon="terminal" tooltip="Open live App Output split down in Orca" disabled={disabled} onPress={actions.openOutput}>
+            Output
+          </Button>
           <Button size="sm" variant="outline" icon="search" tooltip="Opens inside Orca (reuses single DevTools tab)" disabled={disabled || !session?.inspectable} onPress={() => actions.openDevTools('inspector')}>
             DevTools
           </Button>

@@ -5,6 +5,7 @@ import test from 'node:test'
 import { parseAnalyzeMachine, parseExtensionName, platformTypeOf, splitMachineLine } from './analyze.ts'
 import { buildDevToolsPageUrl, parseDevToolsLine, parseDtdLine } from './dtd.ts'
 import { parseOrcaAttachedSessions, parseOrcaEmulatorDevices } from './orca-cli.ts'
+import { OutputConsoleServer } from './output-server.ts'
 import { runArgs, buildArgs, splitArgs } from './args.ts'
 import { defaultBuild, defaultOptions } from './types.ts'
 
@@ -92,6 +93,47 @@ test('parseOrcaEmulatorDevices filters unavailable runtimes and sorts booted fir
     })
   )
   assert.deepEqual(attached, [{ backend: 'android', deviceUdid: '192.168.1.68:5555', streamUrl: 'scrcpy://192.168.1.68:5555' }])
+})
+
+test('OutputConsoleServer serves authenticated console HTML and handles actions', async () => {
+  let cleared = false
+  let lastAction = ''
+  const server = new OutputConsoleServer({
+    getSession: () => ({ title: 'my_app', status: 'running', mode: 'debug', deviceId: 'chrome', message: 'Ready', logs: 'hello\n' }),
+    onControl: async (_k, action) => { lastAction = action },
+    onClearLogs: () => { cleared = true },
+    onOpenLocation: async () => {}
+  })
+  try {
+    const url = await server.urlFor('k1')
+    const parsed = new URL(url)
+    // Wrong token must be rejected
+    const forbidden = await fetch(`http://127.0.0.1:${parsed.port}/console?token=wrong&key=k1`)
+    assert.equal(forbidden.status, 403)
+    // Valid token renders console HTML
+    const okRes = await fetch(url)
+    assert.equal(okRes.status, 200)
+    const html = await okRes.text()
+    assert.ok(html.includes('Flutter Output'))
+    // Action endpoint dispatches clear & reload
+    const token = parsed.searchParams.get('token')!
+    const clearRes = await fetch(`http://127.0.0.1:${parsed.port}/action?token=${token}&key=k1`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'clear' })
+    })
+    assert.equal(clearRes.status, 200)
+    assert.equal(cleared, true)
+    const reloadRes = await fetch(`http://127.0.0.1:${parsed.port}/action?token=${token}&key=k1`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'reload' })
+    })
+    assert.equal(reloadRes.status, 200)
+    assert.equal(lastAction, 'reload')
+  } finally {
+    server.close()
+  }
 })
 
 test('runArgs, buildArgs and splitArgs behave safely', () => {

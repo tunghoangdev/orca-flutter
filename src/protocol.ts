@@ -28,6 +28,7 @@ declare module 'orca' {
     'tools.toggle': { input: Selection & { toggle: DebugToggle; enabled: boolean }; output: Ok }
     'tools.openFile': { input: Selection & { file: string; line?: number | null; column?: number | null }; output: Ok }
     'tools.openDevTools': { input: Selection & { page: string; newTab?: boolean }; output: Ok }
+    'tools.openOutput': { input: Selection; output: Ok }
     'tools.widgetPreview': { input: Selection; output: Ok }
     'tools.copyUri': { input: Selection & { kind: 'vm' | 'dtd' }; output: Ok }
     'tools.openExternalIde': { input: Selection & { ide: 'xcode' | 'android-studio' }; output: Ok }

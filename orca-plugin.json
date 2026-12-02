@@ -4,7 +4,7 @@
   "id": "flutter-studio",
   "publisher": "tunghoangdev",
   "name": "Flutter & Dart Studio",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "VS Code-grade Flutter & Dart support for Orca: run configurations, hot reload & format on save, clickable Problems with line navigation, in-Orca reusable DevTools tab, widget inspector, tests, builds, packages and devices.",
   "author": {
     "name": "tunghoangdev",
@@ -99,6 +99,11 @@
       {
         "id": "flutter.openDevTools",
         "title": "Flutter: Open DevTools (in Orca)",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.openOutput",
+        "title": "Flutter: Open App Output (Split Down)",
         "when": "workspace"
       },
       {
@@ -254,6 +259,13 @@
         "type": "boolean",
         "default": true,
         "description": "Automatically re-runs dart analyze in the background after saving a Dart file to keep the Problems tab up to date."
+      },
+      {
+        "key": "autoOpenOutput",
+        "title": "Auto-open Output tab (Split Down) on Run",
+        "type": "boolean",
+        "default": true,
+        "description": "Automatically opens (or reuses) a live App Output Debug Console tab split down whenever you run or attach a Flutter app."
       },
       {
         "key": "devToolsTabMode",

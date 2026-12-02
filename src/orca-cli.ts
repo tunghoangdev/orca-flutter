@@ -82,6 +82,7 @@ export class OrcaBrowserTabs {
     worktree?: string
     title?: string
     mode: DevToolsTabMode
+    split?: 'right' | 'down' | 'left' | 'up'
   }): Promise<{ reused: boolean; pageId: string | null }> {
     const where = opts.worktree ? ['--worktree', `path:${opts.worktree}`] : []
     const existingId = opts.mode === 'new-tab' ? undefined : this.pages.get(opts.slot)
@@ -101,7 +102,7 @@ export class OrcaBrowserTabs {
       this.pages.delete(opts.slot)
     }
 
-    const shouldSplitRight = opts.mode === 'split-reuse' || opts.mode === 'new-tab'
+    const splitDir = opts.split ?? (opts.mode === 'split-reuse' || opts.mode === 'new-tab' ? 'right' : undefined)
     const createArgs = [
       'tab',
       'create',
@@ -109,7 +110,7 @@ export class OrcaBrowserTabs {
       opts.url,
       '--focus',
       '--json',
-      ...(shouldSplitRight ? ['--split', 'right'] : []),
+      ...(splitDir ? ['--split', splitDir] : []),
       ...where
     ]
     let stdout: string
