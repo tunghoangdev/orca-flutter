@@ -167,6 +167,11 @@ export async function openEditorAt(opts: {
   }
 }
 
+/** Opens this plugin's panel in Orca's right sidebar (used to pick from 3+ devices). */
+export async function openPluginPanel(pluginKey = 'tunghoangdev.flutter-studio', panelId = 'flutter-studio'): Promise<void> {
+  await runOrcaCli(['plugin', 'open', pluginKey, '--panel', panelId, '--json'], 10_000)
+}
+
 /** Copies text to the OS clipboard (macOS pbcopy, Windows clip, Linux xclip). */
 export async function copyToClipboard(text: string): Promise<void> {
   const { spawn } = await import('node:child_process')

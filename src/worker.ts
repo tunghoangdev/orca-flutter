@@ -64,6 +64,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   handle('tools.openTest', async input => { await service.openTest(input, input.file, input.line); return ok })
   handle('tools.create', async input => { await service.createProject(input.workspaceId, input); return ok })
 
+  orca.events.on('workspace.changed', () => void service.onWorkspaceFocusChanged().catch(() => {}))
   orca.events.on('workspace.removed', event => service.removeWorkspace(event.workspaceId))
 
   // VS Code-like explicit save hook: Format on Save, Hot Reload on Save, and Auto-Analyze Problems on Save.

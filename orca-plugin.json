@@ -4,7 +4,7 @@
   "id": "flutter-studio",
   "publisher": "tunghoangdev",
   "name": "Flutter & Dart Studio",
-  "version": "1.0.11",
+  "version": "1.0.12",
   "description": "VS Code-grade Flutter & Dart support for Orca: run configurations, hot reload & format on save, clickable Problems with line navigation, in-Orca reusable DevTools tab, widget inspector, tests, builds, packages and devices.",
   "author": {
     "name": "tunghoangdev",
@@ -248,9 +248,9 @@
       },
       {
         "id": "emulator",
-        "text": "Emulator",
+        "text": "Start Device",
         "icon": "layers",
-        "tooltip": "Attach target device in Orca Emulator",
+        "tooltip": "Start & attach selected Android/iOS device in Orca",
         "command": "flutter.attachEmulator"
       },
       {
@@ -262,6 +262,9 @@
       }
     ],
     "events": [
+      {
+        "on": "workspace.changed"
+      },
       {
         "on": "workspace.removed"
       }

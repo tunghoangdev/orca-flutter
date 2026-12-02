@@ -20,6 +20,7 @@ import {
   listOrcaAttachedEmulators,
   listOrcaEmulatorDevices,
   openEditorAt,
+  openPluginPanel,
   OrcaBrowserTabs
 } from './orca-cli.ts'
 import { releaseChecks } from './release.ts'
@@ -131,6 +132,7 @@ export class FlutterTools {
   private autoRefreshing = new Set<string>()
   private reservedDevices = new Set<string>()
   private lastSelection: Selection | null = null
+  private focusedIsFlutter = false
   private lastLaunch = new Map<string, 'run' | 'attach'>()
 
   constructor(private orca: OrcaWorkerApi) {
@@ -185,11 +187,47 @@ export class FlutterTools {
       // ignore storage errors at startup
     }
     this.updateStatusBar()
-    // Warm up the focused workspace's device list in the background so the Status Bar shows
-    // the real device (instead of "No device") even when the sidebar stays closed.
-    void this.paletteSelection()
-      .then(sel => this.refresh(sel))
-      .catch(() => {})
+    // Detect whether the currently focused workspace is a Flutter/Dart project and show/hide Status Bar accordingly.
+    await this.onWorkspaceFocusChanged().catch(() => {})
+  }
+
+  /** Called on startup and every `workspace.changed` event: shows Status Bar only inside Flutter/Dart workspaces. */
+  async onWorkspaceFocusChanged(): Promise<void> {
+    if (this.disposed) return
+    const all = await this.workspaces().catch(() => [])
+    const workspace = await this.focused(all)
+    if (!workspace || !isLocal(workspace)) {
+      this.focusedIsFlutter = false
+      this.updateStatusBar()
+      return
+    }
+    const cached = this.projectCache.get(workspace.id)
+    const projects = cached && Date.now() - cached.at < 60_000 ? cached.projects : await discoverProjects(workspace)
+    this.projectCache.set(workspace.id, { at: Date.now(), projects })
+    if (!projects.length) {
+      this.focusedIsFlutter = false
+      this.updateStatusBar()
+      return
+    }
+    this.focusedIsFlutter = true
+    const savedPath = await this.orca.storage.get(`project:${workspace.id}`).catch(() => null)
+    const project = projects.find(p => p.relativePath === savedPath) ?? projects[0]
+    const selection: Selection = { workspaceId: workspace.id, projectPath: project.relativePath }
+    this.lastSelection = selection
+    await this.savedOptions(selection).catch(() => {})
+    this.updateStatusBar()
+
+    // Warm up devices in background if not yet cached for this SDK.
+    const toolSettings = await this.settings().catch(() => ({} as ToolSettings))
+    const env = await this.toolEnv(toolSettings).catch(() => process.env)
+    const tools = resolveTools(project, workspace, toolSettings, env)
+    const cacheKey = this.deviceCacheKey(tools)
+    if (!this.devices.has(cacheKey) && !this.autoRefreshing.has(cacheKey)) {
+      this.autoRefreshing.add(cacheKey)
+      void this.refresh(selection)
+        .catch(() => {})
+        .finally(() => { this.autoRefreshing.delete(cacheKey) })
+    }
   }
 
   private async toolEnv(settings?: ToolSettings): Promise<NodeJS.ProcessEnv> {
@@ -221,6 +259,17 @@ export class FlutterTools {
 
   private updateStatusBar(): void {
     if (this.disposed) return
+    const setBar = (params: Parameters<OrcaWorkerApi['host']['call']>[1]) =>
+      void this.orca.host.call('statusBar.update', params as never).catch(() => {})
+
+    // Hide every Flutter Status Bar item when the focused workspace is not a Flutter/Dart project.
+    if (!this.focusedIsFlutter) {
+      for (const id of ['device', 'run', 'reload', 'restart', 'stop', 'devtools', 'emulator', 'flutter']) {
+        setBar({ id, visible: false })
+      }
+      return
+    }
+
     const activeSessions = [...this.sessions.values()].filter(session => active(session.state))
     const primary = activeSessions[0]?.state
     const hasActive = activeSessions.length > 0
@@ -229,6 +278,7 @@ export class FlutterTools {
 
     const sel = this.lastSelection
     const currentDeviceId = primary?.deviceId || (sel ? this.options.get(sessionKey(sel.workspaceId, sel.projectPath))?.deviceId : '') || ''
+    const hasDevice = currentDeviceId !== ''
     let deviceLabel = 'No device'
     let deviceIsMobile = false
     if (currentDeviceId) {
@@ -255,14 +305,11 @@ export class FlutterTools {
       : `Flutter: Idle${diagSuffix}`
     const tone = errors > 0 ? 'danger' : hasActive ? 'success' : warnings > 0 ? 'warning' : 'neutral'
 
-    const setBar = (params: Parameters<OrcaWorkerApi['host']['call']>[1]) =>
-      void this.orca.host.call('statusBar.update', params as never).catch(() => {})
-
     const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
     const spinGlyph = SPINNER[this.spinFrame % SPINNER.length]
 
     setBar({ id: 'device', text: deviceLabel, visible: true })
-    setBar({ id: 'run', text: 'Run', tone: 'accent', visible: !hasActive })
+    setBar({ id: 'run', text: 'Run', tone: 'accent', visible: !hasActive && hasDevice })
     setBar({
       id: 'reload',
       icon: this.spinAction === 'reload' ? 'refresh' : 'zap',
@@ -279,7 +326,7 @@ export class FlutterTools {
     })
     setBar({ id: 'stop', text: 'Stop', tone: 'danger', visible: hasActive })
     setBar({ id: 'devtools', text: 'DevTools', visible: inspectable })
-    setBar({ id: 'emulator', text: 'Emulator', visible: deviceIsMobile || !hasActive })
+    setBar({ id: 'emulator', text: 'Start Device', visible: hasDevice && deviceIsMobile })
     setBar({ id: 'flutter', text: runText, tone, visible: true })
   }
 
@@ -421,11 +468,14 @@ export class FlutterTools {
     const savedPath = await this.orca.storage.get(`project:${workspace.id}`)
     const project = snapshot.projects.find(project => project.relativePath === (input.projectPath ?? savedPath)) ?? snapshot.projects[0]
     if (!project) {
+      if (!input.workspaceId) this.focusedIsFlutter = false
       snapshot.notice = 'No Dart or Flutter project in this workspace yet (searched six levels deep, skipping hidden and build folders).'
       snapshot.creatable = { workspaceId: workspace.id, empty: !existsSync(path.join(workspace.path, 'pubspec.yaml')) }
       snapshot.jobs = this.jobs.filter(job => job.workspaceId === workspace.id).map(job => ({ ...job }))
+      this.updateStatusBar()
       return snapshot
     }
+    this.focusedIsFlutter = true
     snapshot.selection = { workspaceId: workspace.id, projectPath: project.relativePath }
     this.lastSelection = snapshot.selection
     if (savedPath !== project.relativePath) await this.orca.storage.set(`project:${workspace.id}`, project.relativePath)
@@ -1767,6 +1817,18 @@ export class FlutterTools {
     }
     const devices = this.devices.get(cacheKey)?.devices ?? []
     if (!devices.length) throw new Error('No devices found. Connect a phone or start an emulator.')
+    // Orca Status Bar has no native popup QuickPick menu yet: when more than 2 devices are available,
+    // open the plugin's Devices tab directly so the user can pick from the full list cleanly.
+    if (devices.length > 2) {
+      try {
+        await openPluginPanel()
+        this.orca.panels.post('tools.openTab', { tab: 'devices' })
+        setTimeout(() => { if (!this.disposed) this.orca.panels.post('tools.openTab', { tab: 'devices' }) }, 350)
+        return `Opened Devices picker (${devices.length} devices available)`
+      } catch {
+        // Fallback to cycling when panel cannot be opened via CLI.
+      }
+    }
     const options = await this.savedOptions(selection)
     const next = devices[(devices.findIndex(device => device.id === options.deviceId) + 1) % devices.length]
     await this.saveOptions(selection, { ...options, deviceId: next.id })

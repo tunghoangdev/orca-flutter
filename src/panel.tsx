@@ -22,6 +22,11 @@ export function setup(ctx: PanelContext): void {
       if (current && current.workspaceId === workspaceId) void load(current)
     })
   )
+  ctx.subscriptions.push(
+    plugin.on('tools.openTab', ({ tab: nextTab }) => {
+      openTab(nextTab)
+    })
+  )
   ctx.subscriptions.push(on('workspace.changed', () => { void load({}, true) }))
   void load()
 }

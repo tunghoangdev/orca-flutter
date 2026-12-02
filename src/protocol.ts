@@ -47,5 +47,6 @@ declare module 'orca' {
   }
   interface PluginPanelEvents {
     'tools.changed': { workspaceId: string }
+    'tools.openTab': { tab: string }
   }
 }
