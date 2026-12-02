@@ -107,8 +107,8 @@ function OrcaEmulatorCard({ idle }: { idle: boolean }) {
         )}
 
         <Checkbox
-          label="Headless scrcpy on Android attach"
-          description="Runs scrcpy with --no-window --no-video --no-audio (plus your options in Settings, e.g. --keep-active -S) so no extra external window opens."
+          label="Headless scrcpy before Android attach"
+          description="Automatically runs scrcpy --no-window --no-video --no-audio (plus Settings flags, default --keep-active -S) before attaching to Orca Emulator."
           checked={state.headlessScrcpyOnAttach}
           disabled={!idle}
           onChange={checked => void actions.setSetting('headlessScrcpyOnAttach', checked)}

@@ -36,7 +36,7 @@ export function previewSnapshot(): Snapshot {
       { backend: 'android', deviceUdid: 'emulator-5554', streamUrl: 'scrcpy://emulator-5554' }
     ],
     autoAttachEmulatorOnRun: false,
-    headlessScrcpyOnAttach: false
+    headlessScrcpyOnAttach: true
   }
 }
 

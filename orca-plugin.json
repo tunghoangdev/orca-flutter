@@ -4,7 +4,7 @@
   "id": "flutter-studio",
   "publisher": "tunghoangdev",
   "name": "Flutter & Dart Studio",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "VS Code-grade Flutter & Dart support for Orca: run configurations, hot reload & format on save, clickable Problems with line navigation, in-Orca reusable DevTools tab, widget inspector, tests, builds, packages and devices.",
   "author": {
     "name": "tunghoangdev",
@@ -325,10 +325,10 @@
       },
       {
         "key": "headlessScrcpyOnAttach",
-        "title": "Run headless scrcpy when attaching Android device",
+        "title": "Run headless scrcpy before attaching Android device",
         "type": "boolean",
-        "default": false,
-        "description": "Starts scrcpy with --no-window --no-video --no-audio alongside Orca Emulator so options like --keep-active and -S work without an extra external window."
+        "default": true,
+        "description": "Automatically starts scrcpy with --no-window --no-video --no-audio before attaching an Android device into Orca Emulator so options like --keep-active -S apply without running a separate terminal."
       },
       {
         "key": "headlessScrcpyArgs",

@@ -313,7 +313,7 @@ export class FlutterTools {
       autoOpenOutput: settings.autoOpenOutput !== false,
       splitRightOrcaEmulator: settings.splitRightOrcaEmulator !== false,
       autoAttachEmulatorOnRun: settings.autoAttachEmulatorOnRun === true,
-      headlessScrcpyOnAttach: settings.headlessScrcpyOnAttach === true,
+      headlessScrcpyOnAttach: settings.headlessScrcpyOnAttach !== false,
       headlessScrcpyArgs: typeof settings.headlessScrcpyArgs === 'string' ? settings.headlessScrcpyArgs : '--keep-active -S',
       devToolsTabMode: (tabMode === 'reuse' || tabMode === 'new-tab' ? tabMode : 'split-reuse') as DevToolsTabMode
     }
@@ -434,7 +434,7 @@ export class FlutterTools {
     }
     snapshot.devToolsExtensions = discoverDevToolsExtensions(project.path)
     snapshot.autoAttachEmulatorOnRun = toolSettings.autoAttachEmulatorOnRun === true
-    snapshot.headlessScrcpyOnAttach = toolSettings.headlessScrcpyOnAttach === true
+    snapshot.headlessScrcpyOnAttach = toolSettings.headlessScrcpyOnAttach !== false
     const orcaEmu = this.orcaEmulatorCache.get(workspace.id)
     if (orcaEmu) {
       snapshot.orcaEmulators = orcaEmu.devices
@@ -567,21 +567,22 @@ export class FlutterTools {
     if (knownDevice && knownDevice.platformType && !['android', 'ios'].includes(knownDevice.platformType)) {
       throw new Error(`Orca Emulator supports iOS and Android devices (${knownDevice.name} is ${knownDevice.platformType}).`)
     }
+    const isAndroid =
+      knownDevice?.platformType === 'android' ||
+      this.orcaEmulatorCache.get(workspace.id)?.devices.some(d => d.id === targetId && d.backend === 'android') ||
+      /^(?:emulator-\d+|adb-|\d{1,3}(?:\.\d{1,3}){3}:\d+)$/.test(targetId)
+
+    // Start headless scrcpy BEFORE attaching into Orca Emulator so options like --keep-active and -S take effect immediately.
+    if (isAndroid && toolSettings.headlessScrcpyOnAttach !== false) {
+      await this.ensureHeadlessScrcpy(targetId, workspace.path, toolSettings.headlessScrcpyArgs ?? '--keep-active -S', env)
+    }
+
     const existingAttached = await listOrcaAttachedEmulators(workspace.path).catch(() => [])
     const alreadyAttached = existingAttached.some(s => s.deviceUdid === targetId)
     await cliAttachOrcaEmulator(targetId, workspace.path, {
       splitRight: toolSettings.splitRightOrcaEmulator !== false && !alreadyAttached
     })
     await this.loadOrcaEmulators(workspace)
-    // If enabled, run scrcpy headlessly (--no-window --no-video --no-audio) for Android devices so flags like
-    // --keep-active and -S stay active without spawning a duplicate external window.
-    const isAndroid =
-      knownDevice?.platformType === 'android' ||
-      this.orcaEmulatorCache.get(workspace.id)?.devices.some(d => d.id === targetId && d.backend === 'android') ||
-      false
-    if (isAndroid && toolSettings.headlessScrcpyOnAttach) {
-      this.startHeadlessScrcpy(targetId, workspace.path, toolSettings.headlessScrcpyArgs ?? '--keep-active -S', env)
-    }
     // Refresh Flutter devices & SDK immediately so the attached device is ready to Run without clicking Refresh.
     await this.refresh(selection).catch(() => {})
     const refreshedDevices = this.devices.get(this.deviceCacheKey(tools))?.devices ?? []
@@ -599,8 +600,8 @@ export class FlutterTools {
     return `Attached ${label} in Orca Emulator`
   }
 
-  private startHeadlessScrcpy(deviceId: string, cwd: string, extraRaw: string, env: NodeJS.ProcessEnv): void {
-    this.stopHeadlessScrcpy(deviceId)
+  private async ensureHeadlessScrcpy(deviceId: string, cwd: string, extraRaw: string, env: NodeJS.ProcessEnv): Promise<void> {
+    if (this.scrcpyProcesses.has(deviceId)) return
     let extra: string[] = []
     try {
       extra = splitArgs(extraRaw).filter(arg => !['--no-window', '--no-video', '--no-audio', '-N', '--no-playback'].includes(arg))
@@ -616,6 +617,12 @@ export class FlutterTools {
         .finally(() => {
           if (this.scrcpyProcesses.get(deviceId) === child) this.scrcpyProcesses.delete(deviceId)
         })
+      // Give scrcpy a brief moment to push its server & apply --keep-active/-S before Orca attaches,
+      // or resolve early if scrcpy is unavailable/exits immediately.
+      await Promise.race([
+        new Promise<void>(resolve => setTimeout(resolve, 650)),
+        child.done.then(() => undefined, () => undefined)
+      ])
     } catch (error) {
       this.orca.log(`Could not start headless scrcpy: ${String(error)}`)
     }

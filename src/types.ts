@@ -354,6 +354,6 @@ export function emptySnapshot(): Snapshot {
     orcaEmulators: [],
     orcaAttachedEmulators: [],
     autoAttachEmulatorOnRun: false,
-    headlessScrcpyOnAttach: false
+    headlessScrcpyOnAttach: true
   }
 }
