@@ -124,6 +124,7 @@ export class FlutterTools {
   private saveAnalyzeTimer?: ReturnType<typeof setTimeout>
   private disposed = false
   private starting = new Set<string>()
+  private autoRefreshing = new Set<string>()
   private reservedDevices = new Set<string>()
   private lastSelection: Selection | null = null
   private lastLaunch = new Map<string, 'run' | 'attach'>()
@@ -354,7 +355,9 @@ export class FlutterTools {
     snapshot.options = await this.savedOptions(snapshot.selection)
     snapshot.configs = await this.savedConfigs(snapshot.selection)
     snapshot.build = await this.savedBuild(snapshot.selection)
-    const tools = resolveTools(project, workspace, await this.settings())
+    const toolSettings = await this.settings()
+    const env = await this.toolEnv(toolSettings)
+    const tools = resolveTools(project, workspace, toolSettings, env)
     if (project.kind === 'flutter') {
       const cachedRelease = this.releaseCache.get(project.path)
       if (cachedRelease && Date.now() - cachedRelease.at < 15_000) snapshot.release = cachedRelease.checks
@@ -372,7 +375,8 @@ export class FlutterTools {
       snapshot.packagesMessage = pub.message
     }
     snapshot.sdkFvm = tools.fvm || isFvmSdk(tools.flutter)
-    const deviceCache = this.devices.get(this.deviceCacheKey(tools))
+    const cacheKey = this.deviceCacheKey(tools)
+    const deviceCache = this.devices.get(cacheKey)
     if (deviceCache) {
       snapshot.devices = deviceCache.devices
       snapshot.emulators = deviceCache.emulators
@@ -380,7 +384,14 @@ export class FlutterTools {
       snapshot.sdkVersion = deviceCache.sdkVersion
       snapshot.notice = deviceCache.notice
     } else {
-      snapshot.notice = 'Refresh devices to discover connected devices, emulators and your Flutter SDK.'
+      snapshot.notice = 'Detecting Flutter SDK and connected devices…'
+      if (!this.autoRefreshing.has(cacheKey)) {
+        this.autoRefreshing.add(cacheKey)
+        const targetSelection = snapshot.selection
+        void this.refresh(targetSelection)
+          .catch(err => this.orca.log(`Auto-refresh failed: ${String(err)}`))
+          .finally(() => { this.autoRefreshing.delete(cacheKey) })
+      }
     }
     if (project.kind === 'flutter') {
       const types = [
@@ -436,13 +447,15 @@ export class FlutterTools {
   async refresh(selection: Selection, signal?: AbortSignal): Promise<Snapshot> {
     const { workspace, project } = await this.selected(selection)
     this.projectCache.delete(workspace.id)
-    const tools = resolveTools(project, workspace, await this.settings())
+    const toolSettings = await this.settings()
+    const env = await this.toolEnv(toolSettings)
+    const tools = resolveTools(project, workspace, toolSettings, env)
     const cache: DeviceCache = { devices: [], emulators: [], images: await installedImages(tools.androidSdk), sdkVersion: '', notice: '' }
     const notices: string[] = []
     for (const command of ['devices', 'emulators', '--version'] as const) {
       try {
         const result = await capture(
-          flutterCmd(tools, command === 'emulators' ? ['emulators'] : [command, '--machine'], project.path),
+          flutterCmd(tools, command === 'emulators' ? ['emulators'] : [command, '--machine'], project.path, env),
           { signal, timeoutMs: 35_000 }
         )
         if (result.code !== 0) throw new Error(tail('', result.stderr || result.stdout, 1500).trim() || `Flutter ${command} failed.`)
@@ -475,9 +488,9 @@ export class FlutterTools {
     }
     cache.notice = [...new Set(notices)].join('\n')
     this.devices.set(this.deviceCacheKey(tools), cache)
-    // Auto-select the first connected device if none is picked yet
+    // Auto-select the first connected device if none is picked yet or if the saved device is no longer connected
     const opts = await this.savedOptions(selection)
-    if (!opts.deviceId && cache.devices.length > 0) {
+    if (cache.devices.length > 0 && (!opts.deviceId || !cache.devices.some(d => d.id === opts.deviceId))) {
       await this.saveOptions(selection, { ...opts, deviceId: cache.devices[0].id })
     }
     await this.loadOrcaEmulators(workspace)
@@ -520,8 +533,17 @@ export class FlutterTools {
     }
     await cliAttachOrcaEmulator(targetId, workspace.path)
     await this.loadOrcaEmulators(workspace)
+    // Refresh Flutter devices & SDK immediately so the attached device is ready to Run without clicking Refresh.
+    await this.refresh(selection).catch(() => {})
+    const refreshedDevices = this.devices.get(this.deviceCacheKey(tools))?.devices ?? []
+    const matched = refreshedDevices.find(d => d.id === targetId || d.emulatorId === targetId)
+    if (matched) {
+      const opts = await this.savedOptions(selection)
+      if (opts.deviceId !== matched.id) await this.saveOptions(selection, { ...opts, deviceId: matched.id })
+    }
     const label =
       this.orcaEmulatorCache.get(workspace.id)?.devices.find(d => d.id === targetId)?.name ??
+      matched?.name ??
       knownDevice?.name ??
       targetId
     this.changed(workspace.id)
@@ -597,7 +619,11 @@ export class FlutterTools {
       const toolSettings = await this.settings()
       const env = await this.toolEnv(toolSettings)
       const tools = resolveTools(project, workspace, toolSettings, env)
-      const known = this.devices.get(this.deviceCacheKey(tools))?.devices ?? []
+      const cacheKey = this.deviceCacheKey(tools)
+      if (!this.devices.has(cacheKey)) {
+        await this.refresh(selection).catch(() => {})
+      }
+      const known = this.devices.get(cacheKey)?.devices ?? []
       if (!known.some(device => device.id === valid.deviceId)) {
         throw new Error('Refresh devices and select a connected device before running.')
       }

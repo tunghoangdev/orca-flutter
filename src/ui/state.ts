@@ -59,6 +59,13 @@ export function applySnapshot(value: Snapshot): void {
     set(options, value.options)
     set(build, value.build)
     set(widgetRoot, null)
+  } else {
+    // Keep deviceId in sync when auto-refresh, Next Device, or Attach Orca Emulator picks a device on the worker.
+    const currentOpts = read(options)
+    const deviceStillValid = value.devices.length === 0 || value.devices.some(d => d.id === currentOpts.deviceId)
+    if ((!currentOpts.deviceId || !deviceStillValid) && value.options.deviceId) {
+      set(options, { ...currentOpts, deviceId: value.options.deviceId })
+    }
   }
   set(snapshot, value)
   if (value.selection) set(workspaceId, value.selection.workspaceId)
