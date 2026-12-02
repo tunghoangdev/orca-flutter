@@ -133,6 +133,8 @@ test('OutputConsoleServer serves authenticated console HTML and handles actions'
     assert.equal(okRes.status, 200)
     const html = await okRes.text()
     assert.ok(html.includes('Flutter Output'))
+    assert.ok(html.indexOf('id="btnCopy"') < html.indexOf('id="btnClear"'), 'Copy button must appear before Clear button')
+    assert.ok(html.includes('id="btnClear" class="danger"'), 'Clear button must use danger (red) styling')
     // Action endpoint dispatches clear & reload
     const token = parsed.searchParams.get('token')!
     const clearRes = await fetch(`http://127.0.0.1:${parsed.port}/action?token=${token}&key=k1`, {

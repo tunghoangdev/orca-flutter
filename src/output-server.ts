@@ -276,7 +276,8 @@ export function renderConsoleHtml(sessionKey: string, token: string): string {
   button:hover:not(:disabled) { background: var(--btn-hover); }
   button:disabled { opacity: 0.45; cursor: default; }
   button.active { border-color: var(--accent); color: var(--accent); }
-  button.danger { color: var(--err); }
+  button.danger { color: var(--err); border-color: rgba(239,68,68,.45); }
+  button.danger:hover:not(:disabled) { background: rgba(239,68,68,.16); border-color: var(--err); }
   input { width: 150px; background: var(--bg); }
   main {
     flex: 1; overflow-y: auto; padding: 8px 12px;
@@ -301,8 +302,8 @@ export function renderConsoleHtml(sessionKey: string, token: string): string {
     <input id="filter" type="search" placeholder="Filter logs…" />
     <button id="btnErr" title="Show only errors & exceptions">Errors</button>
     <button id="btnFollow" class="active" title="Auto-scroll to bottom">Follow</button>
-    <button id="btnClear" title="Clear output">Clear</button>
     <button id="btnCopy" title="Copy all logs">Copy</button>
+    <button id="btnClear" class="danger" title="Clear output">Clear</button>
   </div>
 </header>
 <div id="toast" class="toast"></div>

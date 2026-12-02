@@ -143,8 +143,8 @@ export function RunTab({ project, session }: { project?: Project; session?: Sess
             onChange={checked => void actions.setSetting('autoAttachEmulatorOnRun', checked)}
           />
           <Checkbox
-            label="Open DevTools (Network) on Run"
-            description="Opens DevTools beside your main pane and above Output, auto-connecting to the app."
+            label="Auto-open DevTools (Network) once connected"
+            description="Opens DevTools split right beside your main pane once the app VM service is ready."
             checked={state.autoOpenDevToolsOnRun}
             disabled={disabled}
             onChange={checked => void actions.setSetting('autoOpenDevToolsOnRun', checked)}

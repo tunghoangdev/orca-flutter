@@ -4,7 +4,7 @@
   "id": "flutter-studio",
   "publisher": "tunghoangdev",
   "name": "Flutter & Dart Studio",
-  "version": "1.0.14",
+  "version": "1.0.15",
   "description": "VS Code-grade Flutter & Dart support for Orca: run configurations, hot reload & format on save, clickable Problems with line navigation, in-Orca reusable DevTools tab, widget inspector, tests, builds, packages and devices.",
   "author": {
     "name": "tunghoangdev",
@@ -319,10 +319,10 @@
       },
       {
         "key": "autoOpenDevToolsOnRun",
-        "title": "Auto-open DevTools (Network) on Run",
+        "title": "Auto-open DevTools (Network) once app connects",
         "type": "boolean",
-        "default": true,
-        "description": "Automatically opens Flutter DevTools (Network) beside your main pane and above Output when you press Run, then auto-connects once the app VM service starts."
+        "default": false,
+        "description": "Automatically opens Flutter DevTools (Network) beside your main pane and above Output as soon as the app VM service connects."
       },
       {
         "key": "headlessScrcpyOnAttach",
