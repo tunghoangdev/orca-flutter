@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { inside } from './projects.ts'
+import { buildToolEnv } from './env.ts'
 import { spawnSpec } from './process.ts'
 import type { Problem, ProblemSeverity } from './types.ts'
 
@@ -133,6 +134,7 @@ export function formatDartSource(dartExecutable: string, source: string, cwd: st
     }
     const child = spawn(spec.executable, spec.args, {
       cwd,
+      env: buildToolEnv(),
       shell: false,
       stdio: 'pipe',
       windowsHide: true,

@@ -6,6 +6,7 @@ import { parseAnalyzeMachine, parseExtensionName, platformTypeOf, splitMachineLi
 import { buildDevToolsPageUrl, parseDevToolsLine, parseDtdLine } from './dtd.ts'
 import { parseOrcaAttachedSessions, parseOrcaEmulatorDevices } from './orca-cli.ts'
 import { OutputConsoleServer } from './output-server.ts'
+import { buildToolEnv, mergePaths, parseMarkedNullEnv } from './env.ts'
 import { runArgs, buildArgs, splitArgs } from './args.ts'
 import { defaultBuild, defaultOptions } from './types.ts'
 
@@ -93,6 +94,23 @@ test('parseOrcaEmulatorDevices filters unavailable runtimes and sorts booted fir
     })
   )
   assert.deepEqual(attached, [{ backend: 'android', deviceUdid: '192.168.1.68:5555', streamUrl: 'scrcpy://192.168.1.68:5555' }])
+})
+
+test('parseMarkedNullEnv and buildToolEnv propagate ANDROID_HOME, JAVA_HOME and PATH cleanly', () => {
+  const raw = 'oh-my-zsh banner\n__ORCA_FLUTTER_ENV_BOUNDARY__ANDROID_HOME=/Volumes/DATA/ENV/Android/sdk\0JAVA_HOME=/Library/Java/17\0PATH=/custom/bin:/usr/bin\0__ORCA_FLUTTER_ENV_BOUNDARY__trailing'
+  const parsed = parseMarkedNullEnv(raw)
+  assert.equal(parsed.ANDROID_HOME, '/Volumes/DATA/ENV/Android/sdk')
+  assert.equal(parsed.JAVA_HOME, '/Library/Java/17')
+  const env = buildToolEnv({
+    baseEnv: { PATH: '/usr/local/bin:/usr/bin' },
+    shellEnv: parsed,
+    flutterConfig: {}
+  })
+  assert.equal(env.ANDROID_HOME, '/Volumes/DATA/ENV/Android/sdk')
+  assert.equal(env.ANDROID_SDK_ROOT, '/Volumes/DATA/ENV/Android/sdk')
+  assert.equal(env.JAVA_HOME, '/Library/Java/17')
+  assert.ok(env.PATH?.includes('/custom/bin'))
+  assert.equal(mergePaths('/a:/b', '/b:/c', ':'), '/a:/b:/c')
 })
 
 test('OutputConsoleServer serves authenticated console HTML and handles actions', async () => {

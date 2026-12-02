@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { buildToolEnv } from './env.ts'
 
-export interface Command { executable: string; args: string[]; cwd: string }
+export interface Command { executable: string; args: string[]; cwd: string; env?: NodeJS.ProcessEnv }
 export interface Result { code: number; stdout: string; stderr: string }
 export const OUTPUT_LIMIT = 48_000
 
@@ -30,7 +31,7 @@ export class ManagedProcess {
   private forceTimer?: ReturnType<typeof setTimeout>
 
   /** `keep`: how much stdout/stderr `done` returns. Logs only need the tail; parsed JSON needs all of it. */
-  constructor(command: Command, onOutput: (chunk: string, stderr: boolean) => void = () => {}, env: NodeJS.ProcessEnv = process.env, private keep = OUTPUT_LIMIT) {
+  constructor(command: Command, onOutput: (chunk: string, stderr: boolean) => void = () => {}, env: NodeJS.ProcessEnv = command.env ?? buildToolEnv(), private keep = OUTPUT_LIMIT) {
     const spec = spawnSpec(command)
     this.child = spawn(spec.executable, spec.args, {
       cwd: command.cwd, env, shell: false, stdio: 'pipe', windowsHide: true,

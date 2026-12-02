@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { FlutterSession } from './flutter-session.ts'
 import { capture, ManagedProcess, parseEmulators, parseToolJson, spawnSpec, tail, type Command } from './process.ts'
+import { buildToolEnv, loadLoginShellEnv } from './env.ts'
 import { discoverProjects, inside, installedImages, isFvmSdk, projectAt, resolveTools, sessionKey, validateRunOptions, type Toolchain, type ToolSettings } from './projects.ts'
 import { discoverDevToolsExtensions, enablablePlatforms, formatDartSource, parseAnalyzeMachine, platformTypeOf, SUPPORTED_PLATFORMS } from './analyze.ts'
 import { buildDevToolsPageUrl, killStalePids, killTree, startTooling, type ToolingHandle } from './dtd.ts'
@@ -87,12 +88,12 @@ interface PreviewProcess {
 const active = (session: Session) => ['starting', 'running', 'stopping'].includes(session.status)
 const STATIC_DEVTOOLS_PAGES = new Set(['deep-links', 'app-size', 'dtd'])
 
-function flutterCmd(tools: Toolchain, args: string[], cwd: string): Command {
-  return { executable: tools.flutter, args: [...tools.flutterPrefix, ...args], cwd }
+function flutterCmd(tools: Toolchain, args: string[], cwd: string, env?: NodeJS.ProcessEnv): Command {
+  return { executable: tools.flutter, args: [...tools.flutterPrefix, ...args], cwd, env }
 }
 
-function dartCmd(tools: Toolchain, args: string[], cwd: string): Command {
-  return { executable: tools.dart, args: [...tools.dartPrefix, ...args], cwd }
+function dartCmd(tools: Toolchain, args: string[], cwd: string, env?: NodeJS.ProcessEnv): Command {
+  return { executable: tools.dart, args: [...tools.dartPrefix, ...args], cwd, env }
 }
 
 function pageTitle(page: string): string {
@@ -170,6 +171,7 @@ export class FlutterTools {
   }
 
   async init(): Promise<void> {
+    await loadLoginShellEnv().catch(() => {})
     try {
       const stale = await this.orca.storage.get('toolingPids')
       killStalePids(stale)
@@ -178,6 +180,11 @@ export class FlutterTools {
       // ignore storage errors at startup
     }
     this.updateStatusBar()
+  }
+
+  private async toolEnv(settings?: ToolSettings): Promise<NodeJS.ProcessEnv> {
+    const shellEnv = await loadLoginShellEnv()
+    return buildToolEnv({ shellEnv, androidSdkSetting: settings?.androidSdkPath })
   }
 
   private async rememberPid(pids: number[]): Promise<void> {
@@ -588,7 +595,8 @@ export class FlutterTools {
       }
       const valid = await validateRunOptions(project, coerceOptions(options))
       const toolSettings = await this.settings()
-      const tools = resolveTools(project, workspace, toolSettings)
+      const env = await this.toolEnv(toolSettings)
+      const tools = resolveTools(project, workspace, toolSettings, env)
       const known = this.devices.get(this.deviceCacheKey(tools))?.devices ?? []
       if (!known.some(device => device.id === valid.deviceId)) {
         throw new Error('Refresh devices and select a connected device before running.')
@@ -621,12 +629,12 @@ export class FlutterTools {
         platform: 'default',
         brightness: 'default',
         message: launch === 'attach' ? 'Waiting for the app on the device…' : 'Starting Flutter…',
-        logs: `$ ${display(args)}\n`
+        logs: `$ ${display(args)}\nWorking directory: ${project.path}\n`
       }
       this.sessions.set(
         key,
         new FlutterSession(
-          flutterCmd(tools, args, project.path),
+          flutterCmd(tools, args, project.path, env),
           state,
           () => {
             this.changed(workspace.id)
@@ -804,13 +812,15 @@ export class FlutterTools {
   async build(selection: Selection, build: BuildOptions, options: RunOptions): Promise<void> {
     const { workspace, project } = await this.selected(selection)
     if (project.kind !== 'flutter') throw new Error('Builds need a Flutter project.')
-    const settings = coerceBuild(build)
-    if (settings.extraArgs.length > 4000) throw new Error('Extra build arguments are limited to 4000 characters.')
+    const buildSettings = coerceBuild(build)
+    if (buildSettings.extraArgs.length > 4000) throw new Error('Extra build arguments are limited to 4000 characters.')
     const valid = await validateRunOptions(project, coerceOptions(options), false)
-    const args = buildArgs(settings, valid)
-    await this.orca.storage.set(`build:${sessionKey(selection.workspaceId, selection.projectPath)}`, settings)
-    const tools = resolveTools(project, workspace, await this.settings())
-    this.startJob(selection, `Build ${settings.platform} (${settings.mode})  ·  ${display(args)}`, flutterCmd(tools, args, project.path))
+    const args = buildArgs(buildSettings, valid)
+    await this.orca.storage.set(`build:${sessionKey(selection.workspaceId, selection.projectPath)}`, buildSettings)
+    const toolSettings = await this.settings()
+    const env = await this.toolEnv(toolSettings)
+    const tools = resolveTools(project, workspace, toolSettings, env)
+    this.startJob(selection, `Build ${buildSettings.platform} (${buildSettings.mode})  ·  ${display(args)}`, flutterCmd(tools, args, project.path, env))
   }
 
   async runBuild(selection: Selection): Promise<void> {
@@ -1174,6 +1184,7 @@ export class FlutterTools {
     const spec = spawnSpec(cmd)
     const child = spawn(spec.executable, spec.args, {
       cwd: cmd.cwd,
+      env: await this.toolEnv(settings),
       shell: false,
       windowsHide: true,
       windowsVerbatimArguments: spec.verbatim,

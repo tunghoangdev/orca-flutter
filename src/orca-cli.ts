@@ -3,6 +3,7 @@
 // 2. Opening DevTools & Widget Preview INSIDE Orca browser tabs, REUSING a single tab instead of spamming new tabs.
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { buildToolEnv } from './env.ts'
 import type { DevToolsTabMode, OrcaEmulatorDevice, OrcaEmulatorSession } from './types.ts'
 
 const execFileAsync = promisify(execFile)
@@ -16,9 +17,10 @@ const ORCA_CLIS = [
 /** Runs the `orca` CLI and returns stdout. Tries env, macOS bundle, then PATH. */
 export async function runOrcaCli(args: string[], timeout = 20_000): Promise<string> {
   let last: unknown
+  const env = buildToolEnv()
   for (const cli of ORCA_CLIS) {
     try {
-      const { stdout } = await execFileAsync(cli, args, { timeout, windowsHide: true })
+      const { stdout } = await execFileAsync(cli, args, { timeout, windowsHide: true, env })
       return stdout
     } catch (error) {
       last = error

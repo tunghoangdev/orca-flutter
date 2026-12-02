@@ -2,6 +2,7 @@ import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
+import { isAndroidSdkRoot, readFlutterConfigPaths } from './env.ts'
 import { isLocal, type AndroidImage, type Project, type RunOptions, type SdkMode, type Workspace } from './types.ts'
 import { checkOptions } from './args.ts'
 
@@ -158,15 +159,17 @@ export function resolveTools(project: Project, workspace: Workspace, settings: T
   dart ||= `dart${suffix}`
   if (!fvm) fvm = isFvmSdk(flutter)
 
+  const flutterCfg = readFlutterConfigPaths()
   const sdkCandidates = [
     settings.androidSdkPath,
     env.ANDROID_HOME,
     env.ANDROID_SDK_ROOT,
+    flutterCfg.androidSdk,
     path.join(homedir(), 'Android', 'Sdk'),
     path.join(homedir(), 'Library', 'Android', 'sdk'),
     env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'Android', 'Sdk') : ''
   ]
-  const androidSdk = sdkCandidates.find(value => typeof value === 'string' && value.trim() !== '' && existsSync(path.join(value, 'system-images'))) ?? null
+  const androidSdk = sdkCandidates.find(value => typeof value === 'string' && isAndroidSdkRoot(value))?.trim() ?? null
   return { flutter, dart, androidSdk, flutterPrefix, dartPrefix, fvm }
 }
 

@@ -2,6 +2,7 @@
 // Runs `dart tooling-daemon --machine` and `dart devtools --machine --allow-embedding` without a shell,
 // registers the IDE `Editor` service so DevTools pages can navigate to code, hot reload, and discover extensions.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { buildToolEnv } from './env.ts'
 import { spawnSpec } from './process.ts'
 
 const EVENT_KINDS = new Set([
@@ -112,6 +113,7 @@ function spawnUntil<T>(
   const spec = spawnSpec({ executable, args, cwd })
   const child = spawn(spec.executable, spec.args, {
     cwd,
+    env: buildToolEnv(),
     shell: false,
     windowsHide: true,
     windowsVerbatimArguments: spec.verbatim,
