@@ -1,16 +1,16 @@
 // Problems tab (VS Code-style diagnostics): structured `dart analyze --format=machine` results,
-// severity & text filters, grouped-by-file or flat view, and 1-click jump to exact file:line:col in Orca editor.
+// color-coded Errors / Warnings / Info cards, responsive severity filter pills, search,
+// grouped-by-file or colored list view, and 1-click jump to exact file:line:col in Orca editor.
 import {
   Badge,
+  Box,
   Button,
   Callout,
-  Card,
+  Code,
   EmptyState,
   Grid,
+  IconButton,
   Input,
-  List,
-  ListItem,
-  RadioGroup,
   read,
   RelativeTime,
   Row,
@@ -20,6 +20,7 @@ import {
   Text,
   Tree,
   type IconName,
+  type Tone,
   type TreeItem
 } from 'orca'
 import type { Problem, ProblemSeverity } from '../types.ts'
@@ -29,6 +30,18 @@ const severityIcon: Record<ProblemSeverity, IconName> = {
   error: 'error',
   warning: 'warning',
   info: 'info'
+}
+
+const severityTone: Record<ProblemSeverity, Tone> = {
+  error: 'danger',
+  warning: 'warning',
+  info: 'accent'
+}
+
+const severityTag: Record<ProblemSeverity, string> = {
+  error: 'ERROR',
+  warning: 'WARN',
+  info: 'INFO'
 }
 
 function filterProblems(items: Problem[], filter: 'all' | ProblemSeverity, query: string): Problem[] {
@@ -82,6 +95,43 @@ function buildGroupedTree(items: Problem[]): { tree: TreeItem[]; byKey: Map<stri
     })
   }
   return { tree, byKey, fileKeys }
+}
+
+function ProblemCard({ item }: { item: Problem }) {
+  const tone = severityTone[item.severity]
+  const bg = item.severity === 'info' ? 'card' : tone
+  return (
+    <Box border={tone} background={bg} padding="sm" radius="md" gap="xs">
+      <Row justify="between" align="center" gap="xs">
+        <Row gap="xs" align="center" wrap>
+          <Badge tone={tone}>{severityTag[item.severity]}</Badge>
+          <Code>{item.code}</Code>
+        </Row>
+        <Button
+          size="xs"
+          variant="outline"
+          tone={tone}
+          icon="file"
+          tooltip={`Open ${item.display} at line ${item.line}, column ${item.column}`}
+          onPress={() => void actions.openFile(item.file, item.line, item.column)}
+        >
+          {`Ln ${item.line}:${item.column}`}
+        </Button>
+      </Row>
+      <Text size="sm" weight="medium" tone={tone}>{item.message}</Text>
+      <Row justify="between" align="center" gap="xs">
+        <Text size="xs" muted truncate>{item.display}</Text>
+        <IconButton
+          size="xs"
+          variant="ghost"
+          tone={tone}
+          icon="next"
+          label={`Go to ${item.display}:${item.line}`}
+          onPress={() => void actions.openFile(item.file, item.line, item.column)}
+        />
+      </Row>
+    </Box>
+  )
 }
 
 export function ProblemsTab() {
@@ -154,51 +204,73 @@ export function ProblemsTab() {
             placeholder="Filter by file, message or lint rule…"
             onChange={value => set(problemQuery, value)}
           />
-          <Row gap="sm" justify="between" align="center" wrap>
-            <RadioGroup
-              label="Severity"
-              labelHidden
-              orientation="horizontal"
-              value={filter}
-              options={[
-                { value: 'all', label: `All (${total})` },
-                { value: 'error', label: `Errors (${problems.counts.error})` },
-                { value: 'warning', label: `Warn (${problems.counts.warning})` },
-                { value: 'info', label: `Info (${problems.counts.info})` }
-              ]}
-              onChange={value => set(problemFilter, value as 'all' | ProblemSeverity)}
-            />
-            <RadioGroup
-              label="Layout"
-              labelHidden
-              orientation="horizontal"
-              value={view}
-              options={[
-                { value: 'list', label: 'List' },
-                { value: 'grouped', label: 'By file' }
-              ]}
-              onChange={value => set(problemView, value as 'list' | 'grouped')}
-            />
-          </Row>
+          <Box direction="row" gap="xs" wrap justify="between" align="center">
+            <Box direction="row" gap="xs" wrap>
+              <Button
+                size="xs"
+                variant={filter === 'all' ? 'solid' : 'outline'}
+                tone={filter === 'all' ? 'accent' : 'neutral'}
+                onPress={() => set(problemFilter, 'all')}
+              >
+                {`All (${total})`}
+              </Button>
+              <Button
+                size="xs"
+                icon="error"
+                variant={filter === 'error' ? 'solid' : 'outline'}
+                tone={problems.counts.error > 0 || filter === 'error' ? 'danger' : 'neutral'}
+                onPress={() => set(problemFilter, 'error')}
+              >
+                {`Errors (${problems.counts.error})`}
+              </Button>
+              <Button
+                size="xs"
+                icon="warning"
+                variant={filter === 'warning' ? 'solid' : 'outline'}
+                tone={problems.counts.warning > 0 || filter === 'warning' ? 'warning' : 'neutral'}
+                onPress={() => set(problemFilter, 'warning')}
+              >
+                {`Warn (${problems.counts.warning})`}
+              </Button>
+              <Button
+                size="xs"
+                icon="info"
+                variant={filter === 'info' ? 'solid' : 'outline'}
+                tone={problems.counts.info > 0 || filter === 'info' ? 'accent' : 'neutral'}
+                onPress={() => set(problemFilter, 'info')}
+              >
+                {`Info (${problems.counts.info})`}
+              </Button>
+            </Box>
+            <Box direction="row" gap="xs">
+              <Button
+                size="xs"
+                variant={view === 'list' ? 'solid' : 'outline'}
+                tone={view === 'list' ? 'accent' : 'neutral'}
+                onPress={() => set(problemView, 'list')}
+              >
+                Cards
+              </Button>
+              <Button
+                size="xs"
+                variant={view === 'grouped' ? 'solid' : 'outline'}
+                tone={view === 'grouped' ? 'accent' : 'neutral'}
+                onPress={() => set(problemView, 'grouped')}
+              >
+                By file
+              </Button>
+            </Box>
+          </Box>
 
           {filtered.length === 0 ? (
             <EmptyState icon="filter" title="No matching problems" description="Adjust your severity or search filter." />
           ) : view === 'list' ? (
             <Stack gap="xs">
-              <Text muted size="xs">Click any problem to open the file at its exact line &amp; column.</Text>
-              <List label="Problems">
-                {filtered.slice(0, 120).map((p, idx) => (
-                  <ListItem
-                    key={`${p.file}:${p.line}:${p.column}:${idx}`}
-                    icon={severityIcon[p.severity]}
-                    title={p.message}
-                    description={`${p.display}:${p.line}:${p.column} · ${p.code}`}
-                    onPress={() => void actions.openFile(p.file, p.line, p.column)}
-                  />
-                ))}
-              </List>
-              {filtered.length > 120 ? (
-                <Text muted size="xs">{`Showing first 120 of ${filtered.length} matching problems. Use the search box to narrow down.`}</Text>
+              {filtered.slice(0, 80).map((p, idx) => (
+                <ProblemCard key={`${p.file}:${p.line}:${p.column}:${idx}`} item={p} />
+              ))}
+              {filtered.length > 80 ? (
+                <Text muted size="xs">{`Showing first 80 of ${filtered.length} matching problems. Use the search box to narrow down.`}</Text>
               ) : null}
             </Stack>
           ) : (
@@ -219,18 +291,7 @@ export function ProblemsTab() {
                   if (hit) void actions.openFile(hit.file, hit.line, hit.column)
                 }}
               />
-              {selectedItem ? (
-                <Card title={`${selectedItem.display}:${selectedItem.line}:${selectedItem.column}`} description={selectedItem.code}>
-                  <Stack gap="sm">
-                    <Text size="sm">{selectedItem.message}</Text>
-                    <Row>
-                      <Button size="sm" variant="outline" icon="file" onPress={() => actions.openFile(selectedItem.file, selectedItem.line, selectedItem.column)}>
-                        Open at line {selectedItem.line}
-                      </Button>
-                    </Row>
-                  </Stack>
-                </Card>
-              ) : null}
+              {selectedItem ? <ProblemCard item={selectedItem} /> : null}
             </Stack>
           )}
         </Stack>
