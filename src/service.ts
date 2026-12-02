@@ -185,6 +185,11 @@ export class FlutterTools {
       // ignore storage errors at startup
     }
     this.updateStatusBar()
+    // Warm up the focused workspace's device list in the background so the Status Bar shows
+    // the real device (instead of "No device") even when the sidebar stays closed.
+    void this.paletteSelection()
+      .then(sel => this.refresh(sel))
+      .catch(() => {})
   }
 
   private async toolEnv(settings?: ToolSettings): Promise<NodeJS.ProcessEnv> {
@@ -594,15 +599,29 @@ export class FlutterTools {
   /** Attaches (and boots if needed) an iOS simulator, Android emulator or Android device into Orca's Emulator view. */
   async attachOrcaEmulator(selection: Selection, deviceId?: string): Promise<string> {
     const { workspace, project } = await this.selected(selection)
-    let targetId = typeof deviceId === 'string' && deviceId.trim() ? deviceId.trim() : ''
-    if (!targetId) {
-      const opts = await this.savedOptions(selection)
-      targetId = opts.deviceId
-    }
-    if (!targetId) throw new Error('Select an iOS simulator or Android device/emulator to attach to Orca Emulator.')
     const toolSettings = await this.settings()
     const env = await this.toolEnv(toolSettings)
     const tools = resolveTools(project, workspace, toolSettings, env)
+
+    let targetId = typeof deviceId === 'string' && deviceId.trim() ? deviceId.trim() : ''
+    if (!targetId) {
+      const opts = await this.savedOptions(selection)
+      const knownSaved = this.devices.get(this.deviceCacheKey(tools))?.devices.find(d => d.id === opts.deviceId)
+      if (opts.deviceId && (!knownSaved?.platformType || ['android', 'ios'].includes(knownSaved.platformType))) {
+        targetId = opts.deviceId
+      }
+    }
+    // If no mobile device was picked yet (e.g. clicking Status Bar "Emulator" right after opening Orca),
+    // automatically discover available Orca emulator devices (preferring already-booted Android/iOS).
+    if (!targetId) {
+      await this.loadOrcaEmulators(workspace)
+      const discovered = this.orcaEmulatorCache.get(workspace.id)?.devices ?? []
+      if (discovered.length > 0) targetId = discovered[0].id
+    }
+    if (!targetId) {
+      throw new Error('No iOS simulator or Android device found. Connect a phone or create a simulator first.')
+    }
+
     const knownDevice = this.devices.get(this.deviceCacheKey(tools))?.devices.find(d => d.id === targetId)
     if (knownDevice && knownDevice.platformType && !['android', 'ios'].includes(knownDevice.platformType)) {
       throw new Error(`Orca Emulator supports iOS and Android devices (${knownDevice.name} is ${knownDevice.platformType}).`)
