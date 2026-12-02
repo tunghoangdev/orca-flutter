@@ -101,6 +101,7 @@ export class OrcaBrowserTabs {
       this.pages.delete(opts.slot)
     }
 
+    const shouldSplitRight = opts.mode === 'split-reuse' || opts.mode === 'new-tab'
     const createArgs = [
       'tab',
       'create',
@@ -108,7 +109,7 @@ export class OrcaBrowserTabs {
       opts.url,
       '--focus',
       '--json',
-      ...(opts.mode === 'split-reuse' ? ['--split', 'right'] : []),
+      ...(shouldSplitRight ? ['--split', 'right'] : []),
       ...where
     ]
     let stdout: string

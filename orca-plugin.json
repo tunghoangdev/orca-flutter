@@ -4,7 +4,7 @@
   "id": "flutter-studio",
   "publisher": "tunghoangdev",
   "name": "Flutter & Dart Studio",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "VS Code-grade Flutter & Dart support for Orca: run configurations, hot reload & format on save, clickable Problems with line navigation, in-Orca reusable DevTools tab, widget inspector, tests, builds, packages and devices.",
   "author": {
     "name": "tunghoangdev",
@@ -257,20 +257,20 @@
       },
       {
         "key": "devToolsTabMode",
-        "title": "DevTools tab behavior",
+        "title": "DevTools & browser tab behavior",
         "type": "string",
         "enum": [
-          "reuse",
           "split-reuse",
-          "new-tab"
+          "new-tab",
+          "reuse"
         ],
         "enumLabels": [
-          "Reuse single Orca tab (Recommended)",
-          "Split right & reuse single Orca tab",
-          "Open a new Orca tab each time"
+          "Split right & reuse single tab (Recommended)",
+          "Split right & open new tab each time",
+          "Current pane & reuse single tab"
         ],
-        "default": "reuse",
-        "description": "Controls how DevTools pages open inside Orca without leaving the app or cluttering your tab bar."
+        "default": "split-reuse",
+        "description": "Opens DevTools and Widget Preview split to the right inside Orca, reusing one tab by default."
       },
       {
         "key": "sdkMode",

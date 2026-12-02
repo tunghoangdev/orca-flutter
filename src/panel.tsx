@@ -1,5 +1,5 @@
-// Panel entry: header with live status & Problems badges, workspace/package pickers, and unified tabs.
-import { Badge, Button, Callout, EmptyState, Heading, IconButton, on, plugin, read, Row, Select, set, Spinner, Stack, Tab, Tabs, Text, type PanelContext } from 'orca'
+// Panel entry: header with live status & Problems badges, workspace/package pickers, and responsive wrapping tabs.
+import { Badge, Box, Button, Callout, EmptyState, Heading, IconButton, on, plugin, read, Row, Select, Separator, set, Spinner, Stack, Text, type IconName, type PanelContext } from 'orca'
 import { hasUpdate } from './pub.ts'
 import './protocol.ts'
 import { isLocal, type Workspace } from './types.ts'
@@ -52,6 +52,17 @@ export default function Panel() {
   const errCount = state.problems.counts.error
   const warnCount = state.problems.counts.warning
   const problemsLabel = errCount || warnCount ? `Problems (${errCount + warnCount})` : 'Problems'
+  const activeTab = read(tab)
+  const navTabs: { value: string; label: string; icon: IconName; alert?: boolean }[] = [
+    { value: 'run', label: 'Run', icon: 'play' },
+    { value: 'problems', label: problemsLabel, icon: 'warning', alert: errCount > 0 },
+    { value: 'inspector', label: 'DevTools', icon: 'layers' },
+    { value: 'tests', label: 'Tests', icon: 'check' },
+    { value: 'checks', label: 'Tools', icon: 'wrench' },
+    { value: 'packages', label: 'Packages', icon: 'package' },
+    { value: 'build', label: 'Build', icon: 'hammer' },
+    { value: 'devices', label: 'Devices', icon: 'blocks' }
+  ]
 
   return (
     <Stack gap="md">
@@ -118,16 +129,33 @@ export default function Panel() {
             {updates ? <Badge tone="warning">{`${updates} update${updates === 1 ? '' : 's'}`}</Badge> : null}
           </Row>
           {state.notice ? <Callout tone="neutral">{state.notice}</Callout> : null}
-          <Tabs label="Flutter studio" value={read(tab)} onChange={openTab}>
-            <Tab value="run" label="Run" icon="play"><RunTab project={project} session={session} /></Tab>
-            <Tab value="problems" label={problemsLabel} icon="warning"><ProblemsTab /></Tab>
-            <Tab value="inspector" label="DevTools" icon="layers"><InspectorTab session={session} /></Tab>
-            <Tab value="tests" label="Tests" icon="check"><TestsTab /></Tab>
-            <Tab value="checks" label="Tools" icon="wrench"><ChecksTab project={project} /></Tab>
-            <Tab value="packages" label="Packages" icon="package"><PackagesTab /></Tab>
-            <Tab value="build" label="Build" icon="hammer"><BuildTab project={project} /></Tab>
-            <Tab value="devices" label="Devices" icon="blocks"><DevicesTab /></Tab>
-          </Tabs>
+          <Box direction="row" gap="xs" wrap>
+            {navTabs.map(item => {
+              const isCurrent = activeTab === item.value
+              return (
+                <Button
+                  key={item.value}
+                  size="xs"
+                  icon={item.icon}
+                  variant={isCurrent ? 'solid' : 'outline'}
+                  tone={isCurrent ? 'accent' : item.alert ? 'danger' : 'neutral'}
+                  onPress={() => openTab(item.value)}
+                >
+                  {item.label}
+                </Button>
+              )
+            })}
+          </Box>
+          <Separator />
+          {activeTab === 'run' ? <RunTab project={project} session={session} />
+            : activeTab === 'problems' ? <ProblemsTab />
+            : activeTab === 'inspector' ? <InspectorTab session={session} />
+            : activeTab === 'tests' ? <TestsTab />
+            : activeTab === 'checks' ? <ChecksTab project={project} />
+            : activeTab === 'packages' ? <PackagesTab />
+            : activeTab === 'build' ? <BuildTab project={project} />
+            : activeTab === 'devices' ? <DevicesTab />
+            : <RunTab project={project} session={session} />}
         </Stack>
       ) : null}
     </Stack>

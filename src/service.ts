@@ -240,7 +240,7 @@ export class FlutterTools {
       hotReloadOnSave: settings.hotReloadOnSave !== false,
       formatOnSave: settings.formatOnSave === true,
       analyzeOnSave: settings.analyzeOnSave !== false,
-      devToolsTabMode: (tabMode === 'split-reuse' || tabMode === 'new-tab' ? tabMode : 'reuse') as DevToolsTabMode
+      devToolsTabMode: (tabMode === 'reuse' || tabMode === 'new-tab' ? tabMode : 'split-reuse') as DevToolsTabMode
     }
   }
 
@@ -1046,7 +1046,7 @@ export class FlutterTools {
     }
     const { workspace } = await this.selected(selection)
     const settings = await this.settings()
-    const mode: DevToolsTabMode = forceNewTab ? 'new-tab' : (settings.devToolsTabMode ?? 'reuse')
+    const mode: DevToolsTabMode = forceNewTab ? 'new-tab' : (settings.devToolsTabMode ?? 'split-reuse')
     const session = this.sessions.get(sessionKey(selection.workspaceId, selection.projectPath))
     const runningSession = session && active(session.state) ? session : null
     const vmUri = STATIC_DEVTOOLS_PAGES.has(page) ? undefined : (runningSession?.vmServiceWsUri() ?? undefined)
@@ -1080,7 +1080,7 @@ export class FlutterTools {
     const { workspace, project } = await this.selected(selection)
     if (project.kind !== 'flutter') throw new Error('Widget Preview requires a Flutter project.')
     const settings = await this.settings()
-    const mode: DevToolsTabMode = settings.devToolsTabMode ?? 'reuse'
+    const mode: DevToolsTabMode = settings.devToolsTabMode ?? 'split-reuse'
 
     if (this.preview && this.preview.child.exitCode === null && this.preview.workspacePath === workspace.path) {
       await this.browserTabs.open({
