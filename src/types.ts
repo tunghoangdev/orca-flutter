@@ -304,6 +304,10 @@ export interface Snapshot {
   orcaEmulators: OrcaEmulatorDevice[]
   /** Devices currently attached to Orca's built-in Emulator view (`orca emulator list`). */
   orcaAttachedEmulators: OrcaEmulatorSession[]
+  /** Mirrors the autoAttachEmulatorOnRun setting so the Run tab can toggle it in 1 click. */
+  autoAttachEmulatorOnRun: boolean
+  /** Mirrors the headlessScrcpyOnAttach setting so the Devices tab can toggle it in 1 click. */
+  headlessScrcpyOnAttach: boolean
 }
 
 export const defaultOptions: RunOptions = {
@@ -348,6 +352,8 @@ export function emptySnapshot(): Snapshot {
     enablablePlatforms: [],
     devToolsExtensions: [],
     orcaEmulators: [],
-    orcaAttachedEmulators: []
+    orcaAttachedEmulators: [],
+    autoAttachEmulatorOnRun: false,
+    headlessScrcpyOnAttach: false
   }
 }

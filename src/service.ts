@@ -25,7 +25,7 @@ import {
 import { releaseChecks } from './release.ts'
 import { findTestFiles, lcovPercent, TestTree } from './tests.ts'
 import { parseOutdated, pubArgs, type PubAction } from './pub.ts'
-import { attachArgs, buildArgs, checkOptions, coerceBuild, coerceOptions, display, runArgs } from './args.ts'
+import { attachArgs, buildArgs, checkOptions, coerceBuild, coerceOptions, display, runArgs, splitArgs } from './args.ts'
 import {
   branchName,
   brightnessOverrides,
@@ -114,6 +114,7 @@ export class FlutterTools {
   private analyzeSeq = new Map<string, number>()
   private devices = new Map<string, DeviceCache>()
   private orcaEmulatorCache = new Map<string, { devices: OrcaEmulatorDevice[]; attached: OrcaEmulatorSession[]; loaded: boolean }>()
+  private scrcpyProcesses = new Map<string, ManagedProcess>()
   private browserTabs = new OrcaBrowserTabs()
   private outputServer: OutputConsoleServer
   private tooling: Promise<WorkspaceTooling> | null = null
@@ -213,13 +214,23 @@ export class FlutterTools {
   private updateStatusBar(): void {
     if (this.disposed) return
     const activeSessions = [...this.sessions.values()].filter(session => active(session.state))
+    const primary = activeSessions[0]?.state
+    const hasActive = activeSessions.length > 0
+    const canHotReload = activeSessions.some(s => s.state.status === 'running' && s.state.mode === 'debug')
+    const inspectable = activeSessions.some(s => s.state.status === 'running' && s.state.inspectable)
+
     const sel = this.lastSelection
-    const currentDeviceId = sel ? this.options.get(sessionKey(sel.workspaceId, sel.projectPath))?.deviceId : ''
+    const currentDeviceId = primary?.deviceId || (sel ? this.options.get(sessionKey(sel.workspaceId, sel.projectPath))?.deviceId : '') || ''
     let deviceLabel = 'No device'
+    let deviceIsMobile = false
     if (currentDeviceId) {
       for (const cache of this.devices.values()) {
         const hit = cache.devices.find(d => d.id === currentDeviceId)
-        if (hit) { deviceLabel = hit.name; break }
+        if (hit) {
+          deviceLabel = hit.name
+          deviceIsMobile = hit.platformType === 'android' || hit.platformType === 'ios'
+          break
+        }
       }
       if (deviceLabel === 'No device') deviceLabel = currentDeviceId
     }
@@ -231,13 +242,22 @@ export class FlutterTools {
       warnings += p.counts.warning
     }
     const diagSuffix = errors || warnings ? ` · ${errors}E ${warnings}W` : ''
-    const runText = activeSessions.length
-      ? `Flutter · ${activeSessions.length === 1 ? activeSessions[0].state.status : `${activeSessions.length} running`}${diagSuffix}`
+    const runText = hasActive
+      ? `Flutter · ${activeSessions.length === 1 ? primary!.status : `${activeSessions.length} running`}${diagSuffix}`
       : `Flutter: Idle${diagSuffix}`
-    const tone = errors > 0 ? 'danger' : activeSessions.length > 0 ? 'success' : warnings > 0 ? 'warning' : 'neutral'
+    const tone = errors > 0 ? 'danger' : hasActive ? 'success' : warnings > 0 ? 'warning' : 'neutral'
 
-    void this.orca.host.call('statusBar.update', { id: 'device', text: deviceLabel }).catch(() => {})
-    void this.orca.host.call('statusBar.update', { id: 'flutter', text: runText, tone }).catch(() => {})
+    const setBar = (params: Parameters<OrcaWorkerApi['host']['call']>[1]) =>
+      void this.orca.host.call('statusBar.update', params as never).catch(() => {})
+
+    setBar({ id: 'device', text: deviceLabel, visible: true })
+    setBar({ id: 'run', text: 'Run', tone: 'accent', visible: !hasActive })
+    setBar({ id: 'reload', text: 'Reload', tone: 'accent', visible: canHotReload })
+    setBar({ id: 'restart', text: 'Restart', tone: 'warning', visible: canHotReload })
+    setBar({ id: 'stop', text: 'Stop', tone: 'danger', visible: hasActive })
+    setBar({ id: 'devtools', text: 'DevTools', visible: inspectable })
+    setBar({ id: 'emulator', text: 'Emulator', visible: deviceIsMobile || !hasActive })
+    setBar({ id: 'flutter', text: runText, tone, visible: true })
   }
 
   private async workspaces(): Promise<Workspace[]> {
@@ -292,8 +312,19 @@ export class FlutterTools {
       analyzeOnSave: settings.analyzeOnSave !== false,
       autoOpenOutput: settings.autoOpenOutput !== false,
       splitRightOrcaEmulator: settings.splitRightOrcaEmulator !== false,
+      autoAttachEmulatorOnRun: settings.autoAttachEmulatorOnRun === true,
+      headlessScrcpyOnAttach: settings.headlessScrcpyOnAttach === true,
+      headlessScrcpyArgs: typeof settings.headlessScrcpyArgs === 'string' ? settings.headlessScrcpyArgs : '--keep-active -S',
       devToolsTabMode: (tabMode === 'reuse' || tabMode === 'new-tab' ? tabMode : 'split-reuse') as DevToolsTabMode
     }
+  }
+
+  async setSetting(key: 'autoAttachEmulatorOnRun' | 'headlessScrcpyOnAttach', value: boolean): Promise<void> {
+    if (!['autoAttachEmulatorOnRun', 'headlessScrcpyOnAttach'].includes(key) || typeof value !== 'boolean') {
+      throw new Error('Unknown setting.')
+    }
+    await this.orca.host.call('settings.set', { key, value })
+    if (this.lastSelection) this.changed(this.lastSelection.workspaceId)
   }
 
   private async savedOptions(selection: Selection): Promise<RunOptions> {
@@ -402,6 +433,8 @@ export class FlutterTools {
       snapshot.enablablePlatforms = enablablePlatforms(project.path, types)
     }
     snapshot.devToolsExtensions = discoverDevToolsExtensions(project.path)
+    snapshot.autoAttachEmulatorOnRun = toolSettings.autoAttachEmulatorOnRun === true
+    snapshot.headlessScrcpyOnAttach = toolSettings.headlessScrcpyOnAttach === true
     const orcaEmu = this.orcaEmulatorCache.get(workspace.id)
     if (orcaEmu) {
       snapshot.orcaEmulators = orcaEmu.devices
@@ -540,6 +573,15 @@ export class FlutterTools {
       splitRight: toolSettings.splitRightOrcaEmulator !== false && !alreadyAttached
     })
     await this.loadOrcaEmulators(workspace)
+    // If enabled, run scrcpy headlessly (--no-window --no-video --no-audio) for Android devices so flags like
+    // --keep-active and -S stay active without spawning a duplicate external window.
+    const isAndroid =
+      knownDevice?.platformType === 'android' ||
+      this.orcaEmulatorCache.get(workspace.id)?.devices.some(d => d.id === targetId && d.backend === 'android') ||
+      false
+    if (isAndroid && toolSettings.headlessScrcpyOnAttach) {
+      this.startHeadlessScrcpy(targetId, workspace.path, toolSettings.headlessScrcpyArgs ?? '--keep-active -S', env)
+    }
     // Refresh Flutter devices & SDK immediately so the attached device is ready to Run without clicking Refresh.
     await this.refresh(selection).catch(() => {})
     const refreshedDevices = this.devices.get(this.deviceCacheKey(tools))?.devices ?? []
@@ -557,13 +599,45 @@ export class FlutterTools {
     return `Attached ${label} in Orca Emulator`
   }
 
+  private startHeadlessScrcpy(deviceId: string, cwd: string, extraRaw: string, env: NodeJS.ProcessEnv): void {
+    this.stopHeadlessScrcpy(deviceId)
+    let extra: string[] = []
+    try {
+      extra = splitArgs(extraRaw).filter(arg => !['--no-window', '--no-video', '--no-audio', '-N', '--no-playback'].includes(arg))
+    } catch {
+      extra = ['--keep-active', '-S']
+    }
+    const args = ['-s', deviceId, '--no-window', '--no-video', '--no-audio', ...extra]
+    try {
+      const child = new ManagedProcess({ executable: 'scrcpy', args, cwd, env }, undefined, env, 8_000)
+      this.scrcpyProcesses.set(deviceId, child)
+      void child.done
+        .catch(err => this.orca.log(`Headless scrcpy failed for ${deviceId}: ${String(err)}`))
+        .finally(() => {
+          if (this.scrcpyProcesses.get(deviceId) === child) this.scrcpyProcesses.delete(deviceId)
+        })
+    } catch (error) {
+      this.orca.log(`Could not start headless scrcpy: ${String(error)}`)
+    }
+  }
+
+  private stopHeadlessScrcpy(deviceId: string): void {
+    const existing = this.scrcpyProcesses.get(deviceId)
+    if (existing) {
+      this.scrcpyProcesses.delete(deviceId)
+      existing.stop()
+    }
+  }
+
   async detachOrcaEmulator(selection: Selection, deviceId: string, shutdown = false): Promise<string> {
     const { workspace } = await this.selected(selection)
     if (typeof deviceId !== 'string' || !deviceId.trim()) throw new Error('Missing emulator device id.')
-    await cliDetachOrcaEmulator(deviceId.trim(), workspace.path, shutdown)
+    const id = deviceId.trim()
+    this.stopHeadlessScrcpy(id)
+    await cliDetachOrcaEmulator(id, workspace.path, shutdown)
     await this.loadOrcaEmulators(workspace)
     this.changed(workspace.id)
-    return shutdown ? `Shut down ${deviceId}` : `Detached ${deviceId} from Orca Emulator`
+    return shutdown ? `Shut down ${id}` : `Detached ${id} from Orca Emulator`
   }
 
   /** Runs `dart analyze --format=machine` in the background and populates the Problems tab (clickable to file:line:col). */
@@ -681,6 +755,14 @@ export class FlutterTools {
       this.changed(workspace.id)
       if (toolSettings.autoOpenOutput !== false) {
         void this.openOutputTab(selection).catch(err => this.orca.log(`Auto-open output tab skipped: ${String(err)}`))
+      }
+      if (toolSettings.autoAttachEmulatorOnRun) {
+        const targetDev = known.find(d => d.id === valid.deviceId)
+        if (!targetDev?.platformType || targetDev.platformType === 'android' || targetDev.platformType === 'ios') {
+          void this.attachOrcaEmulator(selection, valid.deviceId).catch(err =>
+            this.orca.log(`Auto-attach Orca Emulator skipped: ${String(err)}`)
+          )
+        }
       }
     } finally {
       this.starting.delete(key)
@@ -1605,6 +1687,8 @@ export class FlutterTools {
     for (const run of this.testRuns.values()) run.process?.stop()
     for (const session of this.sessions.values()) session.dispose()
     for (const child of this.processes.values()) child.stop()
+    for (const scrcpy of this.scrcpyProcesses.values()) scrcpy.stop()
+    this.scrcpyProcesses.clear()
     if (this.preview) {
       killTree(this.preview.child.pid)
       this.preview = null

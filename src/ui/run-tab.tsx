@@ -1,5 +1,6 @@
-// Run tab: app controls, inline app logs, in-Orca DevTools quick launch, run configurations & saved presets.
-import { Button, Callout, Card, CodeView, Collapsible, Grid, Input, RadioGroup, read, Row, Select, set, Stack, Text, Textarea } from 'orca'
+// Run tab (streamlined): launch controls & run configurations.
+// Live app output opens in its own split-down tab, and Reload/Restart/Stop live on the Status Bar & Output header.
+import { Button, Callout, Card, Checkbox, CodeView, Collapsible, Grid, Input, RadioGroup, read, Row, Select, set, Stack, Text, Textarea } from 'orca'
 import { display, runArgs } from '../args.ts'
 import { buildModes, type Project, type RunOptions, type Session } from '../types.ts'
 import { actions, busy, configName, options, snapshot, updateOptions } from './state.ts'
@@ -21,19 +22,6 @@ function advancedSummary(run: RunOptions): string {
 
 function preview(): string {
   try { return display(runArgs(read(options))) } catch (cause) { return (cause as Error).message }
-}
-
-function Controls({ session, locked }: { session?: Session; locked: boolean }) {
-  const disabled = !!read(busy)
-  const canReload = !disabled && session?.status === 'running' && session.mode === 'debug'
-  return (
-    <Grid minItemWidth="xs" gap="sm">
-      <Button size="md" variant="solid" tone="accent" icon="play" tooltip="Run · Ctrl/⌘+Shift+F10" disabled={locked || !read(options).deviceId} onPress={actions.run}>Run</Button>
-      <Button size="md" variant="outline" icon="zap" tooltip="Hot reload · Ctrl/⌘+\" disabled={!canReload} onPress={() => actions.control('reload')}>Reload</Button>
-      <Button size="md" variant="outline" icon="refresh" tooltip="Hot restart · Ctrl/⌘+Shift+\" disabled={!canReload} onPress={() => actions.control('restart')}>Restart</Button>
-      <Button size="md" variant="outline" tone="danger" icon="stop" tooltip="Stop · Ctrl/⌘+F2" disabled={disabled || !active(session)} onPress={() => actions.control('stop')}>Stop</Button>
-    </Grid>
-  )
 }
 
 function ConfigurationPicker({ locked }: { locked: boolean }) {
@@ -66,7 +54,7 @@ function ManageConfigurations({ disabled, locked }: { disabled: boolean; locked:
         <Input label="Name" value={name} placeholder="e.g. Staging" maxLength={60} disabled={disabled} onChange={value => set(configName, value)} />
         <Grid minItemWidth="xs" gap="sm">
           <Button size="sm" variant="outline" icon="add" disabled={disabled || !name.trim()} onPress={() => actions.saveConfig(name)}>Save</Button>
-          <Button size="sm" variant="outline" icon="check" tooltip="Used by Ctrl/⌘+Shift+F10 and the palette" disabled={locked} onPress={actions.saveOptions}>Set as default</Button>
+          <Button size="sm" variant="outline" icon="check" tooltip="Used by Ctrl/⌘+Shift+F10 and Status Bar Run" disabled={locked} onPress={actions.saveOptions}>Set as default</Button>
           <Button size="sm" variant="outline" tone="danger" icon="delete" disabled={disabled || !names.includes(name)} onPress={() => { void actions.deleteConfig(name); set(configName, '') }}>Delete</Button>
         </Grid>
       </Stack>
@@ -78,68 +66,76 @@ export function RunTab({ project, session }: { project?: Project; session?: Sess
   const state = read(snapshot)
   const run = read(options)
   const disabled = !!read(busy) || !state.selection
-  const locked = disabled || active(session)
+  const isRunning = active(session)
+  const locked = disabled || isRunning
   const targetDevice = state.devices.find(device => device.id === run.deviceId)
   const canAttachEmulator = !!targetDevice && (targetDevice.platformType === 'android' || targetDevice.platformType === 'ios')
+
   if (project?.kind !== 'flutter') {
-    return <Callout title="Dart package" icon="info">Use Problems, Tests, Checks and Packages for this package. Run, Build and Inspector need a Flutter project.</Callout>
+    return <Callout title="Dart package" icon="info">Use Problems, Tests, Tools and Packages for this package. Run, Build and DevTools need a Flutter project.</Callout>
   }
+
   return (
     <Stack gap="md">
-      <Controls session={session} locked={locked} />
-      {!active(session) ? (
-        <Row gap="xs" align="center" justify="between" wrap>
-          <Text muted size="xs">Quick actions</Text>
-          <Row gap="xs">
-            {canAttachEmulator ? (
-              <Button size="sm" variant="outline" icon="layers" tooltip="Attach & show this device in Orca's built-in Emulator tab" disabled={disabled} onPress={() => actions.attachOrcaEmulator(run.deviceId)}>
-                Orca Emulator
-              </Button>
-            ) : null}
-            <Button size="sm" variant="outline" icon="link" tooltip="flutter attach: hot reload and inspector for an already-running app" disabled={locked || !run.deviceId} onPress={actions.attach}>
-              Attach
-            </Button>
-          </Row>
-        </Row>
-      ) : (
+      {!isRunning ? (
         <Row gap="xs" wrap>
-          <Button size="sm" variant="outline" icon="terminal" tooltip="Open live App Output split down in Orca" disabled={disabled} onPress={actions.openOutput}>
-            Output
+          <Button size="md" variant="solid" tone="accent" icon="play" tooltip="Run · Ctrl/⌘+Shift+F10" disabled={locked || !run.deviceId} onPress={actions.run}>
+            Run
           </Button>
-          <Button size="sm" variant="outline" icon="search" tooltip="Opens inside Orca (reuses single DevTools tab)" disabled={disabled || !session?.inspectable} onPress={() => actions.openDevTools('inspector')}>
-            DevTools
-          </Button>
-          <Button size="sm" variant="outline" icon="globe" tooltip="Open Network in Orca DevTools tab" disabled={disabled || !session?.inspectable} onPress={() => actions.openDevTools('network')}>
-            Network
-          </Button>
-          <Button size="sm" variant="outline" icon="file-text" tooltip="Open Logging in Orca DevTools tab" disabled={disabled || !session?.inspectable} onPress={() => actions.openDevTools('logging')}>
-            Logging
+          <Button size="md" variant="outline" icon="link" tooltip="flutter attach to an already-running app" disabled={locked || !run.deviceId} onPress={actions.attach}>
+            Attach
           </Button>
           {canAttachEmulator ? (
-            <Button size="sm" variant="outline" icon="layers" tooltip="Attach & focus device screen in Orca Emulator" disabled={disabled} onPress={() => actions.attachOrcaEmulator(run.deviceId)}>
-              Emulator
+            <Button size="md" variant="outline" icon="layers" tooltip="Attach & show target device in Orca Emulator (split right)" disabled={disabled} onPress={() => actions.attachOrcaEmulator(run.deviceId)}>
+              Orca Emulator
             </Button>
           ) : null}
-          <Button size="sm" variant="outline" icon="refresh" tooltip="Stop and start again with the same configuration" disabled={disabled} onPress={actions.rerun}>
-            Rerun
-          </Button>
         </Row>
-      )}
-      {session ? (
-        <Card title={`${session.projectName} · ${session.mode}`} description={session.message}>
-          <CodeView label="App output" code={session.logs || 'Flutter output will appear here.'} wrap maxHeight="md" />
+      ) : (
+        <Card title={`${session!.projectName} · ${session!.mode}`} description={session!.message}>
+          <Stack gap="sm">
+            <Row gap="xs" wrap>
+              <Button size="sm" variant="solid" tone="accent" icon="terminal" tooltip="Focus split-down Flutter Output console" disabled={disabled} onPress={actions.openOutput}>
+                Output
+              </Button>
+              <Button size="sm" variant="outline" icon="search" tooltip="Open DevTools inside Orca (split right)" disabled={disabled || !session!.inspectable} onPress={() => actions.openDevTools('inspector')}>
+                DevTools
+              </Button>
+              {canAttachEmulator ? (
+                <Button size="sm" variant="outline" icon="layers" tooltip="Focus device in Orca Emulator" disabled={disabled} onPress={() => actions.attachOrcaEmulator(run.deviceId)}>
+                  Emulator
+                </Button>
+              ) : null}
+              <Button size="sm" variant="outline" icon="refresh" tooltip="Stop and run again" disabled={disabled} onPress={actions.rerun}>
+                Rerun
+              </Button>
+            </Row>
+            <Text muted size="xs">Reload, Restart &amp; Stop are on the bottom Status Bar and Output tab header.</Text>
+          </Stack>
         </Card>
+      )}
+
+      {!isRunning && session && session.status === 'failed' ? (
+        <Callout tone="danger" icon="error" title="Last run failed">
+          <Stack gap="xs">
+            <Text size="sm">{session.message}</Text>
+            <Row>
+              <Button size="xs" variant="outline" icon="terminal" onPress={actions.openOutput}>View Output</Button>
+            </Row>
+          </Stack>
+        </Callout>
       ) : null}
+
       <Card title="Run settings">
         <Stack gap="sm">
           <ConfigurationPicker locked={locked} />
           <Select
             label="Device"
             value={run.deviceId}
-            placeholder={state.devices.length ? 'Select a device' : 'Refresh to find devices'}
+            placeholder={state.devices.length ? 'Select a device' : 'Detecting devices…'}
             disabled={locked}
             options={state.devices.map(device => ({ value: device.id, label: `${device.name} · ${device.platform}` }))}
-            onChange={deviceId => updateOptions({ deviceId })}
+            onChange={deviceId => actions.useDevice(deviceId)}
           />
           <RadioGroup
             label="Mode"
@@ -148,6 +144,13 @@ export function RunTab({ project, session }: { project?: Project; session?: Sess
             disabled={locked}
             options={buildModes.map(value => ({ value, label: capitalize(value) }))}
             onChange={mode => updateOptions({ mode: mode as typeof run.mode })}
+          />
+          <Checkbox
+            label="Open target device in Orca Emulator on Run"
+            description="Automatically attaches your Android/iOS target into Orca (split right) when starting the app."
+            checked={state.autoAttachEmulatorOnRun}
+            disabled={disabled}
+            onChange={checked => void actions.setSetting('autoAttachEmulatorOnRun', checked)}
           />
           <Collapsible title="Advanced" description={advancedSummary(run)}>
             <Stack gap="sm">
@@ -164,8 +167,9 @@ export function RunTab({ project, session }: { project?: Project; session?: Sess
           <ManageConfigurations disabled={disabled} locked={locked} />
         </Stack>
       </Card>
+
       {state.sessions.filter(other => other.projectPath !== state.selection?.projectPath && active(other)).map(other => (
-        <Text muted size="xs">{`${other.projectName} is also running on ${other.deviceId}.`}</Text>
+        <Text key={other.key} muted size="xs">{`${other.projectName} is also running on ${other.deviceId}.`}</Text>
       ))}
     </Stack>
   )

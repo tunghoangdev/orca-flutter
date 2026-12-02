@@ -41,6 +41,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   handle('tools.refreshOrcaEmulators', async input => { await service.refreshOrcaEmulators(input); return ok })
   handle('tools.attachOrcaEmulator', async input => ({ ok: true as const, message: await service.attachOrcaEmulator(input, input.deviceId) }))
   handle('tools.detachOrcaEmulator', async input => ({ ok: true as const, message: await service.detachOrcaEmulator(input, input.deviceId, input.shutdown === true) }))
+  handle('tools.setSetting', async input => { await service.setSetting(input.key, input.value); return ok })
   handle('tools.enablePlatform', async input => { await service.enablePlatform(input, input.platform); return ok })
   handle('tools.widgetTree', async input => ({ root: await service.widgetTree(input) }))
   handle('tools.toggle', async input => { await service.toggle(input, input.toggle, input.enabled); return ok })

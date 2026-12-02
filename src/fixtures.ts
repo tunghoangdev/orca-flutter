@@ -34,7 +34,9 @@ export function previewSnapshot(): Snapshot {
     ],
     orcaAttachedEmulators: [
       { backend: 'android', deviceUdid: 'emulator-5554', streamUrl: 'scrcpy://emulator-5554' }
-    ]
+    ],
+    autoAttachEmulatorOnRun: false,
+    headlessScrcpyOnAttach: false
   }
 }
 

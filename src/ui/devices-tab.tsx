@@ -1,6 +1,6 @@
 // Devices tab: connected devices, Orca Emulator in-app screen attach/detach, enable missing platforms,
 // Flutter emulators/simulators, GPS location, and creating Android AVDs.
-import { Badge, Button, Card, Collapsible, Grid, Input, Link, List, ListItem, read, Row, Select, set, Stack, Text } from 'orca'
+import { Badge, Button, Card, Checkbox, Collapsible, Grid, Input, Link, List, ListItem, read, Row, Select, set, Stack, Text } from 'orca'
 import type { OrcaEmulatorDevice } from '../types.ts'
 import { actions, busy, emulatorId, emulatorName, imageId, latitude, locationDevice, longitude, options, orcaEmulatorId, snapshot } from './state.ts'
 
@@ -105,6 +105,14 @@ function OrcaEmulatorCard({ idle }: { idle: boolean }) {
             </Button>
           </Row>
         )}
+
+        <Checkbox
+          label="Headless scrcpy on Android attach"
+          description="Runs scrcpy with --no-window --no-video --no-audio (plus your options in Settings, e.g. --keep-active -S) so no extra external window opens."
+          checked={state.headlessScrcpyOnAttach}
+          disabled={!idle}
+          onChange={checked => void actions.setSetting('headlessScrcpyOnAttach', checked)}
+        />
       </Stack>
     </Card>
   )

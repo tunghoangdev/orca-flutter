@@ -4,7 +4,7 @@
   "id": "flutter-studio",
   "publisher": "tunghoangdev",
   "name": "Flutter & Dart Studio",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "VS Code-grade Flutter & Dart support for Orca: run configurations, hot reload & format on save, clickable Problems with line navigation, in-Orca reusable DevTools tab, widget inspector, tests, builds, packages and devices.",
   "author": {
     "name": "tunghoangdev",
@@ -217,13 +217,55 @@
         "id": "device",
         "text": "No device",
         "icon": "rocket",
-        "tooltip": "Flutter target device. Click to switch to the next device.",
+        "tooltip": "Flutter target device. Click to cycle devices.",
         "command": "flutter.nextDevice"
+      },
+      {
+        "id": "run",
+        "text": "Run",
+        "icon": "play",
+        "tooltip": "Run Flutter app (Ctrl/⌘+Shift+F10)",
+        "command": "flutter.run"
+      },
+      {
+        "id": "reload",
+        "text": "Reload",
+        "icon": "zap",
+        "tooltip": "Hot reload (Ctrl/⌘+\\)",
+        "command": "flutter.reload"
+      },
+      {
+        "id": "restart",
+        "text": "Restart",
+        "icon": "refresh",
+        "tooltip": "Hot restart (Ctrl/⌘+Shift+\\)",
+        "command": "flutter.restart"
+      },
+      {
+        "id": "stop",
+        "text": "Stop",
+        "icon": "stop",
+        "tooltip": "Stop Flutter app (Ctrl/⌘+F2)",
+        "command": "flutter.stop"
+      },
+      {
+        "id": "devtools",
+        "text": "DevTools",
+        "icon": "search",
+        "tooltip": "Open Flutter DevTools inside Orca (split right)",
+        "command": "flutter.openDevTools"
+      },
+      {
+        "id": "emulator",
+        "text": "Emulator",
+        "icon": "layers",
+        "tooltip": "Attach target device in Orca Emulator",
+        "command": "flutter.attachEmulator"
       },
       {
         "id": "flutter",
         "text": "Flutter: Idle",
-        "icon": "layers",
+        "icon": "activity",
         "tooltip": "Flutter run status & problems. Click to analyze project.",
         "command": "dart.analyze"
       }
@@ -273,6 +315,28 @@
         "type": "boolean",
         "default": true,
         "description": "Opens a right split pane before attaching a new Orca Emulator device so it appears beside your editor."
+      },
+      {
+        "key": "autoAttachEmulatorOnRun",
+        "title": "Auto-attach device in Orca Emulator on Run",
+        "type": "boolean",
+        "default": false,
+        "description": "Automatically attaches your selected Android/iOS device into Orca Emulator when you press Run."
+      },
+      {
+        "key": "headlessScrcpyOnAttach",
+        "title": "Run headless scrcpy when attaching Android device",
+        "type": "boolean",
+        "default": false,
+        "description": "Starts scrcpy with --no-window --no-video --no-audio alongside Orca Emulator so options like --keep-active and -S work without an extra external window."
+      },
+      {
+        "key": "headlessScrcpyArgs",
+        "title": "Headless scrcpy extra options",
+        "type": "string",
+        "default": "--keep-active -S",
+        "placeholder": "--keep-active -S",
+        "description": "Extra flags passed to headless scrcpy (--no-window --no-video --no-audio are always added automatically)."
       },
       {
         "key": "devToolsTabMode",
