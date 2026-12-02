@@ -1,0 +1,377 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "orca-flutter",
+  "name": "Flutter & Dart Studio",
+  "version": "1.0.0",
+  "description": "VS Code-grade Flutter & Dart support for Orca: run configurations, hot reload & format on save, clickable Problems with line navigation, in-Orca reusable DevTools tab, widget inspector, tests, builds, packages and devices.",
+  "author": {
+    "name": "tunghoangdev",
+    "url": "https://github.com/tunghoangdev"
+  },
+  "repository": "https://github.com/tunghoangdev/orca-flutter",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Flutter & Dart Studio for Orca: run configs, clickable Problems, in-Orca DevTools, inspector, tests, builds, packages and devices."
+  },
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "flutter-studio",
+        "title": "Flutter & Dart",
+        "icon": "layers",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "syntaxes": [
+      {
+        "id": "dart",
+        "title": "Dart",
+        "scopeName": "source.dart",
+        "path": "syntaxes/dart.tmLanguage.json",
+        "configuration": "syntaxes/language-configuration.json",
+        "extensions": [
+          ".dart"
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "id": "flutter.refresh",
+        "title": "Flutter: Refresh projects and devices",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.run",
+        "title": "Flutter: Run selected configuration",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.runProfile",
+        "title": "Flutter: Run in profile mode",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.runRelease",
+        "title": "Flutter: Run in release mode",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.attach",
+        "title": "Flutter: Attach to running app",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.rerun",
+        "title": "Flutter: Rerun app",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.reload",
+        "title": "Flutter: Hot reload",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.restart",
+        "title": "Flutter: Hot restart",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.stop",
+        "title": "Flutter: Stop app",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.nextDevice",
+        "title": "Flutter: Next device",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.openDevTools",
+        "title": "Flutter: Open DevTools (in Orca)",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.widgetPreview",
+        "title": "Flutter: Open Widget Preview (in Orca)",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.screenshot",
+        "title": "Flutter: Save screenshot",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.build",
+        "title": "Flutter: Build with last build settings",
+        "when": "workspace"
+      },
+      {
+        "id": "dart.analyze",
+        "title": "Dart: Analyze & refresh Problems",
+        "when": "workspace"
+      },
+      {
+        "id": "dart.test",
+        "title": "Dart: Run tests",
+        "when": "workspace"
+      },
+      {
+        "id": "dart.coverage",
+        "title": "Dart: Run tests with coverage",
+        "when": "workspace"
+      },
+      {
+        "id": "dart.testFailed",
+        "title": "Dart: Run failed tests again",
+        "when": "workspace"
+      },
+      {
+        "id": "dart.format",
+        "title": "Dart: Format project",
+        "when": "workspace"
+      },
+      {
+        "id": "dart.fix",
+        "title": "Dart: Apply fixes (dart fix --apply)",
+        "when": "workspace"
+      },
+      {
+        "id": "dart.pubGet",
+        "title": "Dart: Get dependencies (pub get)",
+        "when": "workspace"
+      },
+      {
+        "id": "dart.pubUpgrade",
+        "title": "Dart: Upgrade dependencies (pub upgrade)",
+        "when": "workspace"
+      },
+      {
+        "id": "dart.codegen",
+        "title": "Dart: Generate code (build_runner)",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.genL10n",
+        "title": "Flutter: Generate localizations",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.clean",
+        "title": "Flutter: Clean",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.doctor",
+        "title": "Flutter: Doctor",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.upgrade",
+        "title": "Flutter: Upgrade SDK (flutter upgrade)",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.copyVmServiceUri",
+        "title": "Flutter: Copy VM Service URI",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.copyDtdUri",
+        "title": "Flutter: Copy DTD URI",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.openInXcode",
+        "title": "Flutter: Open in Xcode",
+        "when": "workspace"
+      },
+      {
+        "id": "flutter.openInAndroidStudio",
+        "title": "Flutter: Open in Android Studio",
+        "when": "workspace"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "device",
+        "text": "No device",
+        "icon": "rocket",
+        "tooltip": "Flutter target device. Click to switch to the next device.",
+        "command": "flutter.nextDevice"
+      },
+      {
+        "id": "flutter",
+        "text": "Flutter: Idle",
+        "icon": "layers",
+        "tooltip": "Flutter run status & problems. Click to analyze project.",
+        "command": "dart.analyze"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.removed"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "editor.save.before"
+      }
+    ],
+    "settings": [
+      {
+        "key": "hotReloadOnSave",
+        "title": "Hot reload on save",
+        "type": "boolean",
+        "default": true,
+        "description": "Automatically triggers hot reload when you explicitly save a Dart file while running in debug mode."
+      },
+      {
+        "key": "formatOnSave",
+        "title": "Format Dart on save",
+        "type": "boolean",
+        "default": false,
+        "description": "Runs dart format on a Dart file before an explicit save."
+      },
+      {
+        "key": "analyzeOnSave",
+        "title": "Refresh Problems on save",
+        "type": "boolean",
+        "default": true,
+        "description": "Automatically re-runs dart analyze in the background after saving a Dart file to keep the Problems tab up to date."
+      },
+      {
+        "key": "devToolsTabMode",
+        "title": "DevTools tab behavior",
+        "type": "string",
+        "enum": [
+          "reuse",
+          "split-reuse",
+          "new-tab"
+        ],
+        "enumLabels": [
+          "Reuse single Orca tab (Recommended)",
+          "Split right & reuse single Orca tab",
+          "Open a new Orca tab each time"
+        ],
+        "default": "reuse",
+        "description": "Controls how DevTools pages open inside Orca without leaving the app or cluttering your tab bar."
+      },
+      {
+        "key": "sdkMode",
+        "title": "SDK resolution mode",
+        "type": "string",
+        "enum": [
+          "auto",
+          "fvm",
+          "flutter"
+        ],
+        "enumLabels": [
+          "Auto (FVM when configured)",
+          "Always FVM",
+          "Never FVM"
+        ],
+        "default": "auto",
+        "description": "Auto uses FVM when .fvm/flutter_sdk or .fvmrc is detected; ignored when Flutter executable is explicitly set."
+      },
+      {
+        "key": "flutterExecutable",
+        "title": "Flutter executable",
+        "type": "string",
+        "default": "",
+        "placeholder": "/path/to/flutter/bin/flutter",
+        "description": "Leave empty to use the project's FVM SDK, then Flutter on PATH. A path, not a shell command."
+      },
+      {
+        "key": "dartExecutable",
+        "title": "Dart executable",
+        "type": "string",
+        "default": "",
+        "placeholder": "/path/to/dart",
+        "description": "Leave empty to use Dart beside Flutter, then Dart on PATH."
+      },
+      {
+        "key": "androidSdkPath",
+        "title": "Android SDK path",
+        "type": "string",
+        "default": "",
+        "placeholder": "/path/to/Android/Sdk",
+        "description": "Used for creating Android virtual devices from installed system images."
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "flutter.run",
+        "key": "mod+shift+f10"
+      },
+      {
+        "command": "flutter.reload",
+        "key": "mod+\\"
+      },
+      {
+        "command": "flutter.restart",
+        "key": "mod+shift+\\"
+      },
+      {
+        "command": "flutter.stop",
+        "key": "mod+f2"
+      },
+      {
+        "command": "dart.format",
+        "key": "mod+alt+l"
+      },
+      {
+        "command": "flutter.build",
+        "key": "mod+shift+f9"
+      }
+    ],
+    "newFiles": [
+      {
+        "id": "dart-file",
+        "title": "New Dart file",
+        "extension": ".dart"
+      },
+      {
+        "id": "stateless-widget",
+        "title": "New Flutter StatelessWidget",
+        "extension": ".dart",
+        "template": "templates/stateless_widget.dart"
+      },
+      {
+        "id": "stateful-widget",
+        "title": "New Flutter StatefulWidget",
+        "extension": ".dart",
+        "template": "templates/stateful_widget.dart"
+      },
+      {
+        "id": "animated-widget",
+        "title": "New Flutter widget with AnimationController",
+        "extension": ".dart",
+        "template": "templates/animated_widget.dart"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
+}

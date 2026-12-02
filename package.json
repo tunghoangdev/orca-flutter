@@ -1,0 +1,19 @@
+{
+  "name": "orca-flutter",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Unified Flutter & Dart IDE experience for Orca: run configurations, hot reload on save, clickable Problems with line jump, in-Orca reusable DevTools tab, widget inspector, tests, builds, packages and devices.",
+  "scripts": {
+    "types": "orca plugin types . --json",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "orca plugin test . --json",
+    "check": "orca plugin check . --json",
+    "validate": "orca plugin validate . --json"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0"
+  }
+}

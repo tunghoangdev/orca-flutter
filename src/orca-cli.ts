@@ -1,0 +1,181 @@
+// Safe wrapper around the local `orca` CLI for:
+// 1. Opening files in Orca's editor at an exact 1-based line and column (`orca file open --line --column --focus`).
+// 2. Opening DevTools & Widget Preview INSIDE Orca browser tabs, REUSING a single tab instead of spamming new tabs.
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import type { DevToolsTabMode } from './types.ts'
+
+const execFileAsync = promisify(execFile)
+
+const ORCA_CLIS = [
+  process.env.ORCA_CLI,
+  '/Applications/Orca.app/Contents/Resources/bin/orca',
+  'orca'
+].filter((v): v is string => Boolean(v))
+
+/** Runs the `orca` CLI and returns stdout. Tries env, macOS bundle, then PATH. */
+export async function runOrcaCli(args: string[], timeout = 20_000): Promise<string> {
+  let last: unknown
+  for (const cli of ORCA_CLIS) {
+    try {
+      const { stdout } = await execFileAsync(cli, args, { timeout, windowsHide: true })
+      return stdout
+    } catch (error) {
+      last = error
+    }
+  }
+  throw last instanceof Error ? last : new Error('orca CLI not found')
+}
+
+interface OrcaTabEntry {
+  browserPageId?: string
+  url?: string
+  loaded?: boolean
+  active?: boolean
+}
+
+function parseTabList(stdout: string): OrcaTabEntry[] {
+  try {
+    const parsed = JSON.parse(stdout)
+    const tabs = parsed?.result?.tabs ?? parsed?.tabs
+    return Array.isArray(tabs) ? tabs : []
+  } catch {
+    return []
+  }
+}
+
+/** Waits for a browser tab to load, then sets a clean tab title so DevTools doesn't show a raw localhost URL. */
+async function setTabTitle(pageId: string, worktree: string | undefined, title: string): Promise<void> {
+  const where = worktree ? ['--worktree', `path:${worktree}`] : []
+  for (let i = 0; i < 30; i++) {
+    await new Promise(resolve => setTimeout(resolve, 600))
+    let tabs: OrcaTabEntry[]
+    try {
+      tabs = parseTabList(await runOrcaCli(['tab', 'list', ...where, '--json'], 8000))
+    } catch {
+      return
+    }
+    const tab = tabs.find(t => t.browserPageId === pageId)
+    if (!tab) return
+    if (!tab.loaded) continue
+    const expression = `(() => { const t = ${JSON.stringify(title)}; const apply = () => { if (document.title !== t) document.title = t }; apply(); if (!window.__orcaTitleObserver) { window.__orcaTitleObserver = new MutationObserver(() => { if (window.__orcaDesiredTitle && document.title !== window.__orcaDesiredTitle) document.title = window.__orcaDesiredTitle }); window.__orcaTitleObserver.observe(document.head, { childList: true, subtree: true, characterData: true }); } window.__orcaDesiredTitle = t; })()`
+    try {
+      await runOrcaCli(['eval', '--page', pageId, '--expression', expression, ...where], 8000)
+    } catch {
+      // Older CLI without --page on eval: try without --page only if active
+      if (tab.active) await runOrcaCli(['eval', '--expression', expression, ...where], 8000).catch(() => {})
+    }
+    return
+  }
+}
+
+/**
+ * Manages reusable Orca browser tabs keyed by logical slot (e.g. `devtools:<ws>`, `preview:<ws>`).
+ * Switching DevTools pages navigates the existing tab in-place instead of opening tab after tab.
+ */
+export class OrcaBrowserTabs {
+  private pages = new Map<string, string>()
+
+  async open(opts: {
+    slot: string
+    url: string
+    worktree?: string
+    title?: string
+    mode: DevToolsTabMode
+  }): Promise<{ reused: boolean; pageId: string | null }> {
+    const where = opts.worktree ? ['--worktree', `path:${opts.worktree}`] : []
+    const existingId = opts.mode === 'new-tab' ? undefined : this.pages.get(opts.slot)
+
+    if (existingId) {
+      try {
+        const tabs = parseTabList(await runOrcaCli(['tab', 'list', ...where, '--json'], 10_000))
+        if (tabs.some(t => t.browserPageId === existingId)) {
+          await runOrcaCli(['goto', '--url', opts.url, '--page', existingId, ...where, '--json'], 15_000)
+          await runOrcaCli(['tab', 'switch', '--page', existingId, ...where, '--focus', '--json'], 10_000)
+          if (opts.title) void setTabTitle(existingId, opts.worktree, opts.title).catch(() => {})
+          return { reused: true, pageId: existingId }
+        }
+      } catch {
+        // Tab was closed or unreachable; fall through to create a fresh one.
+      }
+      this.pages.delete(opts.slot)
+    }
+
+    const createArgs = [
+      'tab',
+      'create',
+      '--url',
+      opts.url,
+      '--focus',
+      '--json',
+      ...(opts.mode === 'split-reuse' ? ['--split', 'right'] : []),
+      ...where
+    ]
+    let stdout: string
+    try {
+      stdout = await runOrcaCli(createArgs, 20_000)
+    } catch (error) {
+      throw new Error(
+        `Could not open a browser tab in Orca (${error instanceof Error ? error.message : 'orca CLI unavailable'}). URL: ${opts.url}`
+      )
+    }
+    let pageId: string | null = null
+    try {
+      const parsed = JSON.parse(stdout)
+      pageId = typeof parsed?.result?.browserPageId === 'string' ? parsed.result.browserPageId : null
+    } catch {
+      pageId = null
+    }
+    if (pageId && opts.mode !== 'new-tab') this.pages.set(opts.slot, pageId)
+    if (opts.title && pageId) void setTabTitle(pageId, opts.worktree, opts.title).catch(() => {})
+    return { reused: false, pageId }
+  }
+
+  forgetSlot(prefix: string): void {
+    for (const key of this.pages.keys()) {
+      if (key.startsWith(prefix)) this.pages.delete(key)
+    }
+  }
+}
+
+/**
+ * Opens a workspace-relative file in Orca's editor, jumping to exact 1-based line and column when provided.
+ * Falls back cleanly to the host `editor.open` API if `orca` CLI is unavailable.
+ */
+export async function openEditorAt(opts: {
+  workspacePath: string
+  relativePath: string
+  line?: number | null
+  column?: number | null
+  fallback: () => Promise<unknown>
+}): Promise<void> {
+  const args = ['file', 'open', opts.relativePath, '--worktree', `path:${opts.workspacePath}`, '--focus', '--json']
+  if (typeof opts.line === 'number' && Number.isFinite(opts.line) && opts.line >= 1) {
+    args.push('--line', String(Math.floor(opts.line)))
+    if (typeof opts.column === 'number' && Number.isFinite(opts.column) && opts.column >= 1) {
+      args.push('--column', String(Math.floor(opts.column)))
+    }
+  }
+  try {
+    await runOrcaCli(args, 10_000)
+  } catch {
+    await opts.fallback()
+  }
+}
+
+/** Copies text to the OS clipboard (macOS pbcopy, Windows clip, Linux xclip). */
+export async function copyToClipboard(text: string): Promise<void> {
+  const { spawn } = await import('node:child_process')
+  const [cmd, args] =
+    process.platform === 'darwin'
+      ? ['pbcopy', []]
+      : process.platform === 'win32'
+        ? ['clip', []]
+        : ['xclip', ['-selection', 'clipboard']]
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(cmd, args, { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true })
+    child.on('error', reject)
+    child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`${cmd} exited with ${code}`))))
+    child.stdin.end(text)
+  })
+}
