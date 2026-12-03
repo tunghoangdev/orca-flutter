@@ -104,14 +104,13 @@ export function resolveExecutableOnPath(
     return executable
   }
   const delimiter = platform === 'win32' ? ';' : ':'
-  const pathApi = platform === 'win32' ? path.win32 : path.posix
   const hasExt = /\.[A-Za-z0-9]+$/.test(executable)
   const names = platform === 'win32' && !hasExt ? [executable, `${executable}.exe`, `${executable}.bat`, `${executable}.cmd`] : [executable]
   for (const rawDir of (envPath ?? '').split(delimiter)) {
     const dir = rawDir.trim().replace(/^"(.*)"$/, '$1')
     if (!dir) continue
     for (const name of names) {
-      const candidate = pathApi.join(dir, name)
+      const candidate = path.join(dir, name)
       if (existsSync(candidate)) return candidate
     }
   }

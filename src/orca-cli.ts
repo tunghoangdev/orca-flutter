@@ -50,9 +50,10 @@ export async function runOrcaCli(args: string[], timeout = 20_000): Promise<stri
   throw last instanceof Error ? last : new Error('orca CLI not found')
 }
 
-interface OrcaTabEntry {
+export interface OrcaTabEntry {
   browserPageId?: string
   url?: string
+  title?: string
   loaded?: boolean
   active?: boolean
 }
@@ -212,18 +213,35 @@ export async function closeBrowserTab(pageId: string, worktree?: string): Promis
 export class OrcaBrowserTabs {
   private pages = new Map<string, string>()
 
-  async isSlotOpen(slot: string, worktree?: string): Promise<boolean> {
-    const existingId = this.pages.get(slot)
-    if (!existingId) return false
+  async findSlotPageId(
+    slot: string,
+    worktree?: string,
+    matcher?: (tab: OrcaTabEntry) => boolean
+  ): Promise<string | null> {
     const where = worktree ? ['--worktree', `path:${worktree}`] : []
+    let tabs: OrcaTabEntry[]
     try {
-      const tabs = parseTabList(await runOrcaCli(['tab', 'list', ...where, '--json'], 8_000))
-      if (tabs.some(t => t.browserPageId === existingId)) return true
+      tabs = parseTabList(await runOrcaCli(['tab', 'list', ...where, '--json'], 8_000))
     } catch {
-      // ignore
+      return null
     }
-    this.pages.delete(slot)
-    return false
+    const existingId = this.pages.get(slot)
+    if (existingId) {
+      if (tabs.some(t => t.browserPageId === existingId)) return existingId
+      this.pages.delete(slot)
+    }
+    if (matcher) {
+      const found = tabs.find(t => typeof t.browserPageId === 'string' && t.browserPageId && matcher(t))
+      if (found?.browserPageId) {
+        this.pages.set(slot, found.browserPageId)
+        return found.browserPageId
+      }
+    }
+    return null
+  }
+
+  async isSlotOpen(slot: string, worktree?: string): Promise<boolean> {
+    return (await this.findSlotPageId(slot, worktree)) !== null
   }
 
   /** Navigates an already-open slot tab in the background without stealing focus or creating a new tab. */

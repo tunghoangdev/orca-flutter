@@ -1624,26 +1624,75 @@ export class FlutterTools {
     }
     if (!targetUrl) throw new Error('Could not build DevTools URL.')
 
-    const anchorFirstPane =
-      beforeCreate ??
-      (mode !== 'reuse'
-        ? async () => {
-            await focusFirstPane({
-              worktree: workspace.path,
-              knownFile: this.lastWorkspaceFile.get(workspace.id) ?? null
-            })
-          }
-        : undefined)
+    const devToolsSlot = `devtools:${workspace.id}`
+    const existingDevToolsId =
+      mode === 'new-tab'
+        ? null
+        : await this.browserTabs.findSlotPageId(
+            devToolsSlot,
+            workspace.path,
+            tab => Boolean(tab.title?.startsWith('Flutter DevTools') || tab.url?.includes('dashTool=orca'))
+          )
+
+    // When creating a brand-new split-right DevTools tab outside setupRunLayout, Orca's `tab create`
+    // attaches new tabs into the existing bottom Flutter Output browser pane unless Output is
+    // temporarily closed so focus collapses back onto the top-left primary pane [1].
+    // Closing Output -> anchoring [1] -> restoring Output (split down) -> opening DevTools (split right
+    // from [1]) guarantees the exact 4-pane layout while SSE restores all Output logs immediately.
+    if (!existingDevToolsId && !beforeCreate && mode !== 'reuse') {
+      const outputSlot = `output:${workspace.id}`
+      const outputPageId = await this.browserTabs.findSlotPageId(
+        outputSlot,
+        workspace.path,
+        tab => Boolean(tab.title?.startsWith('Flutter Output') || tab.url?.includes('/console?'))
+      )
+      if (outputPageId) {
+        await focusBrowserTab(outputPageId, workspace.path).catch(() => {})
+        await closeBrowserTab(outputPageId, workspace.path)
+        this.browserTabs.forgetSlot(outputSlot)
+        await new Promise(resolve => setTimeout(resolve, 180))
+      } else {
+        await focusFirstPane({
+          worktree: workspace.path,
+          knownFile: this.lastWorkspaceFile.get(workspace.id) ?? null
+        })
+      }
+
+      const anchorId = await createAnchorTab(workspace.path)
+      const backToPrimary = async () => {
+        if (anchorId) await focusBrowserTab(anchorId, workspace.path).catch(() => {})
+      }
+      try {
+        if (outputPageId) {
+          await this.openOutputTab(selection, backToPrimary).catch(err =>
+            this.orca.log(`Restore output tab skipped: ${String(err)}`)
+          )
+        }
+        this.lastDevToolsPage.set(workspace.id, page)
+        if (vmUri) this.lastConnectedVmForTab.set(workspace.id, vmUri)
+        const res = await this.browserTabs.open({
+          slot: devToolsSlot,
+          url: targetUrl,
+          worktree: workspace.path,
+          title: pageTitle(page),
+          mode,
+          beforeCreate: backToPrimary
+        })
+        return res.reused ? `Switched DevTools tab to ${page}` : `Opened DevTools (${page}) inside Orca`
+      } finally {
+        if (anchorId) await closeBrowserTab(anchorId, workspace.path)
+      }
+    }
 
     this.lastDevToolsPage.set(workspace.id, page)
     if (vmUri) this.lastConnectedVmForTab.set(workspace.id, vmUri)
     const res = await this.browserTabs.open({
-      slot: `devtools:${workspace.id}`,
+      slot: devToolsSlot,
       url: targetUrl,
       worktree: workspace.path,
       title: pageTitle(page),
       mode,
-      beforeCreate: anchorFirstPane
+      beforeCreate
     })
     return res.reused ? `Switched DevTools tab to ${page}` : `Opened DevTools (${page}) inside Orca`
   }
