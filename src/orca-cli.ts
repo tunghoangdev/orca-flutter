@@ -385,6 +385,105 @@ function formatRuntimeDetail(detail: string): string {
   return detail
 }
 
+export interface SimctlDevice {
+  udid: string
+  name: string
+  state: string
+  runtime: string
+  deviceTypeIdentifier: string
+  lastBootedAt: string | null
+}
+
+/** Parses `xcrun simctl list devices available -j` into available iOS simulators sorted with booted iPhones first. */
+export function parseSimctlDevices(stdout: string): SimctlDevice[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stdout)
+  } catch {
+    return []
+  }
+  const byRuntime = (parsed as { devices?: unknown })?.devices
+  if (!byRuntime || typeof byRuntime !== 'object') return []
+  const devices: SimctlDevice[] = []
+  for (const [runtime, list] of Object.entries(byRuntime as Record<string, unknown>)) {
+    if (!/SimRuntime\.iOS\b|\.iOS[-.]/i.test(runtime) || /watchOS|tvOS|xrOS|visionOS/i.test(runtime)) continue
+    if (!Array.isArray(list)) continue
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue
+      const row = item as Record<string, unknown>
+      if (row.isAvailable === false) continue
+      const udid = typeof row.udid === 'string' ? row.udid.trim() : ''
+      if (!udid) continue
+      const name = typeof row.name === 'string' && row.name ? row.name : udid
+      const deviceTypeIdentifier = typeof row.deviceTypeIdentifier === 'string' ? row.deviceTypeIdentifier : ''
+      if (/watch|appletv|vision/i.test(`${deviceTypeIdentifier} ${name}`)) continue
+      devices.push({
+        udid,
+        name,
+        state: typeof row.state === 'string' ? row.state : 'Shutdown',
+        runtime,
+        deviceTypeIdentifier,
+        lastBootedAt: typeof row.lastBootedAt === 'string' && row.lastBootedAt ? row.lastBootedAt : null
+      })
+    }
+  }
+  const stateRank = (state: string) => {
+    const s = state.toLowerCase()
+    return s === 'booted' ? 0 : s === 'booting' ? 1 : 2
+  }
+  const modelRank = (dev: SimctlDevice) => {
+    const label = `${dev.deviceTypeIdentifier} ${dev.name}`
+    return /iphone/i.test(label) ? 0 : /ipad/i.test(label) ? 1 : 2
+  }
+  return devices.sort(
+    (a, b) =>
+      stateRank(a.state) - stateRank(b.state) ||
+      modelRank(a) - modelRank(b) ||
+      (b.lastBootedAt ?? '').localeCompare(a.lastBootedAt ?? '') ||
+      a.name.localeCompare(b.name)
+  )
+}
+
+/** Resolves `apple_ios_simulator`, a UDID, or a simulator name to a concrete available iOS Simulator. */
+export function resolveSimctlTarget(devices: SimctlDevice[], targetId?: string): SimctlDevice | null {
+  if (!devices.length) return null
+  const needle = targetId?.trim() ?? ''
+  if (!needle || needle === 'apple_ios_simulator') return devices[0]
+  const lower = needle.toLowerCase()
+  return (
+    devices.find(d => d.udid.toLowerCase() === lower) ??
+    devices.find(d => d.name.toLowerCase() === lower) ??
+    devices.find(d => d.name.toLowerCase().includes(lower)) ??
+    null
+  )
+}
+
+/** Picks the best Orca emulator device when none is selected, preferring iPhone on macOS when all are offline. */
+export function pickPreferredOrcaDevice(
+  devices: OrcaEmulatorDevice[],
+  opts: { platform?: string; hasIos?: boolean; hasAndroid?: boolean } = {}
+): OrcaEmulatorDevice | null {
+  if (!devices.length) return null
+  const platform = opts.platform ?? process.platform
+  const running = devices.filter(d => d.state === 'booted' || d.state === 'booting')
+  if (running.length > 0) {
+    if (platform === 'darwin' && opts.hasIos && !opts.hasAndroid) {
+      return running.find(d => d.backend === 'ios') ?? running[0]
+    }
+    if (opts.hasAndroid && !opts.hasIos) {
+      return running.find(d => d.backend === 'android') ?? running[0]
+    }
+    return running[0]
+  }
+  if (platform === 'darwin') {
+    if (!opts.hasAndroid || opts.hasIos) {
+      return devices.find(d => d.backend === 'ios') ?? devices[0]
+    }
+    return devices.find(d => d.backend === 'android') ?? devices[0]
+  }
+  return devices.find(d => d.backend === 'android') ?? devices[0]
+}
+
 export function parseOrcaEmulatorDevices(stdout: string): OrcaEmulatorDevice[] {
   let parsed: unknown
   try {
@@ -412,7 +511,15 @@ export function parseOrcaEmulatorDevices(stdout: string): OrcaEmulatorDevice[] {
     })
   }
   const rank = (state: string) => (state === 'booted' ? 0 : state === 'booting' ? 1 : 2)
-  return devices.sort((a, b) => rank(a.state) - rank(b.state) || a.backend.localeCompare(b.backend) || a.name.localeCompare(b.name))
+  const modelRank = (dev: OrcaEmulatorDevice) =>
+    dev.backend === 'ios' ? (/iphone/i.test(dev.name) ? 0 : /ipad/i.test(dev.name) ? 1 : 2) : 0
+  return devices.sort(
+    (a, b) =>
+      rank(a.state) - rank(b.state) ||
+      a.backend.localeCompare(b.backend) ||
+      modelRank(a) - modelRank(b) ||
+      a.name.localeCompare(b.name)
+  )
 }
 
 export function parseOrcaAttachedSessions(stdout: string): OrcaEmulatorSession[] {
@@ -475,7 +582,7 @@ export async function attachOrcaEmulator(
   }
 
   try {
-    await runOrcaCli(['emulator', 'attach', deviceId, ...where, '--focus', '--json'], 60_000)
+    await runOrcaCli(['emulator', 'attach', deviceId, ...where, '--focus', '--json'], 90_000)
   } finally {
     if (placeholderPageId) {
       await runOrcaCli(['tab', 'close', '--page', placeholderPageId, ...where, '--json'], 10_000).catch(() => {})

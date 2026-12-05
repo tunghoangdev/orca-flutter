@@ -5,7 +5,13 @@ import path from 'node:path'
 import test from 'node:test'
 import { parseAnalyzeMachine, parseExtensionName, platformTypeOf, splitMachineLine } from './analyze.ts'
 import { buildDevToolsPageUrl, parseDevToolsLine, parseDtdLine } from './dtd.ts'
-import { parseOrcaAttachedSessions, parseOrcaEmulatorDevices } from './orca-cli.ts'
+import {
+  parseOrcaAttachedSessions,
+  parseOrcaEmulatorDevices,
+  parseSimctlDevices,
+  pickPreferredOrcaDevice,
+  resolveSimctlTarget
+} from './orca-cli.ts'
 import { OutputConsoleServer } from './output-server.ts'
 import { buildToolEnv, mergePaths, parseMarkedNullEnv, resolveExecutableOnPath } from './env.ts'
 import { spawnSpec } from './process.ts'
@@ -294,4 +300,41 @@ test('resolveExecutableOnPath and spawnSpec resolve bare Windows .bat tools to f
   } finally {
     rmSync(tmpDir, { recursive: true, force: true })
   }
+})
+
+test('parseSimctlDevices, resolveSimctlTarget and pickPreferredOrcaDevice prefer booted and iPhone simulators on macOS', () => {
+  const simctlJson = JSON.stringify({
+    devices: {
+      'com.apple.CoreSimulator.SimRuntime.watchOS-11-0': [
+        { udid: 'WATCH-1', name: 'Apple Watch Series 10', state: 'Shutdown', isAvailable: true, deviceTypeIdentifier: 'com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-10' }
+      ],
+      'com.apple.CoreSimulator.SimRuntime.iOS-17-0': [
+        { udid: 'UNAVAIL-1', name: 'iPhone 15', state: 'Shutdown', isAvailable: false, deviceTypeIdentifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-15' }
+      ],
+      'com.apple.CoreSimulator.SimRuntime.iOS-26-4': [
+        { udid: 'IPAD-1', name: 'iPad Air (5th generation)', state: 'Shutdown', isAvailable: true, deviceTypeIdentifier: 'com.apple.CoreSimulator.SimDeviceType.iPad-Air-5th-generation', lastBootedAt: '2026-12-03T10:00:00Z' },
+        { udid: 'IPHONE-OLD', name: 'iPhone 15 Pro', state: 'Shutdown', isAvailable: true, deviceTypeIdentifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro', lastBootedAt: '2026-12-01T10:00:00Z' },
+        { udid: 'IPHONE-NEW', name: 'iPhone 16', state: 'Shutdown', isAvailable: true, deviceTypeIdentifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-16', lastBootedAt: '2026-12-04T04:09:43Z' }
+      ]
+    }
+  })
+  const parsed = parseSimctlDevices(simctlJson)
+  assert.deepEqual(parsed.map(d => d.udid), ['IPHONE-NEW', 'IPHONE-OLD', 'IPAD-1'])
+  assert.equal(resolveSimctlTarget(parsed, 'apple_ios_simulator')?.udid, 'IPHONE-NEW')
+  assert.equal(resolveSimctlTarget(parsed, 'iphone-old')?.udid, 'IPHONE-OLD')
+  assert.equal(resolveSimctlTarget(parsed, 'iPad Air (5th generation)')?.udid, 'IPAD-1')
+  assert.equal(resolveSimctlTarget(parsed, 'missing-sim'), null)
+
+  const orcaDevices = parseOrcaEmulatorDevices(JSON.stringify({
+    ok: true,
+    result: [
+      { backend: 'android', id: 'myPhone', name: 'myPhone', state: 'shutdown', detail: 'avd', isAvailable: true },
+      { backend: 'ios', id: 'IPAD-1', name: 'iPad (10th generation)', state: 'shutdown', detail: 'com.apple.CoreSimulator.SimRuntime.iOS-26-4', isAvailable: true },
+      { backend: 'ios', id: 'IPHONE-NEW', name: 'iPhone 16', state: 'shutdown', detail: 'com.apple.CoreSimulator.SimRuntime.iOS-26-4', isAvailable: true }
+    ]
+  }))
+  assert.equal(orcaDevices.find(d => d.backend === 'ios')?.id, 'IPHONE-NEW')
+  assert.equal(pickPreferredOrcaDevice(orcaDevices, { platform: 'darwin', hasIos: true, hasAndroid: true })?.id, 'IPHONE-NEW')
+  assert.equal(pickPreferredOrcaDevice(orcaDevices, { platform: 'darwin', hasIos: false, hasAndroid: true })?.id, 'myPhone')
+  assert.equal(pickPreferredOrcaDevice(orcaDevices, { platform: 'win32', hasIos: true, hasAndroid: true })?.id, 'myPhone')
 })

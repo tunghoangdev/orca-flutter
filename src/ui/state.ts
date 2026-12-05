@@ -135,7 +135,7 @@ export const actions = {
   createEmulator: () => perform('Creating emulator', () => plugin.request('tools.createEmulator', { ...selection(), name: read(emulatorName), imageId: read(imageId) }, { signal })),
   refreshOrcaEmulators: () => perform('Loading Orca emulators', () => plugin.request('tools.refreshOrcaEmulators', selection(), { signal, timeoutMs: 30_000 })),
   attachOrcaEmulator: (deviceId?: string) =>
-    perform('Attaching Orca Emulator', () => plugin.request('tools.attachOrcaEmulator', { ...selection(), deviceId }, { signal, timeoutMs: 150_000 })),
+    perform('Attaching Orca Emulator', () => plugin.request('tools.attachOrcaEmulator', { ...selection(), deviceId }, { signal, timeoutMs: 180_000 })),
   detachOrcaEmulator: (deviceId: string, shutdown = false) =>
     perform(shutdown ? 'Shutting down emulator' : 'Detaching emulator', () =>
       plugin.request('tools.detachOrcaEmulator', { ...selection(), deviceId, shutdown }, { signal, timeoutMs: 45_000 })

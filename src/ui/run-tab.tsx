@@ -70,6 +70,9 @@ export function RunTab({ project, session }: { project?: Project; session?: Sess
   const locked = disabled || isRunning
   const targetDevice = state.devices.find(device => device.id === run.deviceId)
   const canAttachEmulator = !!targetDevice && (targetDevice.platformType === 'android' || targetDevice.platformType === 'ios')
+  const hasMobileVirtual =
+    state.orcaEmulators.some(d => d.backend === 'android' || d.backend === 'ios') ||
+    state.emulators.some(e => e.platform === 'ios' || e.platform.toLowerCase().includes('android'))
 
   if (project?.kind !== 'flutter') {
     return <Callout title="Dart package" icon="info">Use Problems, Tests, Tools and Packages for this package. Run, Build and DevTools need a Flutter project.</Callout>
@@ -85,8 +88,15 @@ export function RunTab({ project, session }: { project?: Project; session?: Sess
           <Button size="md" variant="outline" icon="link" tooltip="flutter attach to an already-running app" disabled={locked || !run.deviceId} onPress={actions.attach}>
             Attach
           </Button>
-          {canAttachEmulator ? (
-            <Button size="md" variant="outline" icon="layers" tooltip="Attach & show target device in Orca Emulator (split right)" disabled={disabled} onPress={() => actions.attachOrcaEmulator(run.deviceId)}>
+          {canAttachEmulator || hasMobileVirtual ? (
+            <Button
+              size="md"
+              variant="outline"
+              icon="layers"
+              tooltip={canAttachEmulator ? 'Attach & show target device in Orca Emulator (split right)' : 'Boot headless iOS/Android simulator & attach in Orca'}
+              disabled={disabled}
+              onPress={() => actions.attachOrcaEmulator(canAttachEmulator ? run.deviceId : undefined)}
+            >
               Emulator
             </Button>
           ) : null}

@@ -25,7 +25,11 @@ import {
   listOrcaEmulatorDevices,
   openEditorAt,
   openPluginPanel,
-  OrcaBrowserTabs
+  OrcaBrowserTabs,
+  parseSimctlDevices,
+  pickPreferredOrcaDevice,
+  resolveSimctlTarget,
+  type SimctlDevice
 } from './orca-cli.ts'
 import { releaseChecks } from './release.ts'
 import { findTestFiles, lcovPercent, TestTree } from './tests.ts'
@@ -301,6 +305,10 @@ export class FlutterTools {
       }
       if (deviceLabel === 'No device') deviceLabel = currentDeviceId
     }
+    const workspaceOrcaCache = sel ? this.orcaEmulatorCache.get(sel.workspaceId) : undefined
+    const hasMobileVirtual =
+      (workspaceOrcaCache?.devices.some(d => d.backend === 'android' || d.backend === 'ios') ?? false) ||
+      [...this.devices.values()].some(c => c.emulators.some(e => e.platform === 'ios' || e.platform.toLowerCase().includes('android')))
 
     let errors = 0
     let warnings = 0
@@ -335,7 +343,7 @@ export class FlutterTools {
     })
     setBar({ id: 'stop', text: 'Stop', tone: 'danger', visible: hasActive })
     setBar({ id: 'devtools', text: 'DevTools', visible: inspectable })
-    setBar({ id: 'emulator', text: 'Start Device', visible: hasDevice && deviceIsMobile })
+    setBar({ id: 'emulator', text: 'Start Device', visible: (hasDevice && deviceIsMobile) || (!hasActive && hasMobileVirtual) })
     setBar({ id: 'flutter', text: runText, tone, visible: true })
   }
 
@@ -628,10 +636,11 @@ export class FlutterTools {
     }
     cache.notice = [...new Set(notices)].join('\n')
     this.devices.set(this.deviceCacheKey(tools), cache)
-    // Auto-select the first connected device if none is picked yet or if the saved device is no longer connected
+    // Auto-select a connected mobile device (or first device) if none is picked yet or if the saved device is gone
     const opts = await this.savedOptions(selection)
     if (cache.devices.length > 0 && (!opts.deviceId || !cache.devices.some(d => d.id === opts.deviceId))) {
-      await this.saveOptions(selection, { ...opts, deviceId: cache.devices[0].id })
+      const preferred = cache.devices.find(d => d.platformType === 'ios' || d.platformType === 'android') ?? cache.devices[0]
+      await this.saveOptions(selection, { ...opts, deviceId: preferred.id })
     }
     await this.loadOrcaEmulators(workspace)
     this.changed(workspace.id)
@@ -672,10 +681,21 @@ export class FlutterTools {
         targetId = opts.deviceId
       }
     }
+    const hasIosFolder = existsSync(path.join(project.path, 'ios'))
+    const hasAndroidFolder = existsSync(path.join(project.path, 'android'))
     if (!targetId) {
       await this.loadOrcaEmulators(workspace)
       const discovered = this.orcaEmulatorCache.get(workspace.id)?.devices ?? []
-      if (discovered.length > 0) targetId = discovered[0].id
+      const picked = pickPreferredOrcaDevice(discovered, { hasIos: hasIosFolder, hasAndroid: hasAndroidFolder })
+      if (picked) targetId = picked.id
+    }
+    if (!targetId) {
+      const emus = this.devices.get(this.deviceCacheKey(tools))?.emulators ?? []
+      if (process.platform === 'darwin' && (!hasAndroidFolder || hasIosFolder)) {
+        targetId = emus.find(e => e.id === 'apple_ios_simulator' || e.platform.toLowerCase() === 'ios')?.id ?? 'apple_ios_simulator'
+      } else if (emus.length > 0) {
+        targetId = emus[0].id
+      }
     }
     if (!targetId) {
       throw new Error('No iOS simulator or Android device found. Connect a phone or create a simulator first.')
@@ -698,6 +718,26 @@ export class FlutterTools {
       targetId = alreadyRunning
         ? alreadyRunning.id
         : await this.ensureAndroidAvdHeadlessBoot(targetId, tools.androidSdk, workspace.path, env)
+    }
+
+    const isPhysicalIosDevice = knownDevice?.platformType === 'ios' && !knownDevice.emulator
+    const isIosSimulator =
+      !isAndroidAvd &&
+      !isPhysicalIosDevice &&
+      (targetId === 'apple_ios_simulator' ||
+        orcaDev?.backend === 'ios' ||
+        (knownDevice?.platformType === 'ios' && knownDevice.emulator) ||
+        (!!flutterEmu && flutterEmu.platform.toLowerCase() === 'ios') ||
+        (process.platform === 'darwin' && /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i.test(targetId)))
+
+    if (isIosSimulator && !(knownDevice?.platformType === 'ios' && knownDevice.emulator)) {
+      const alreadyRunningIos =
+        targetId === 'apple_ios_simulator'
+          ? cache?.devices.find(d => d.platformType === 'ios' && d.emulator)
+          : undefined
+      targetId = alreadyRunningIos
+        ? alreadyRunningIos.id
+        : await this.ensureIosSimulatorHeadlessBoot(targetId, env)
     }
 
     const isAndroid =
@@ -861,6 +901,63 @@ export class FlutterTools {
     } finally {
       child.stderr?.removeAllListeners()
       child.stderr?.destroy()
+    }
+  }
+
+  /**
+   * Resolves an iOS Simulator target (`apple_ios_simulator`, name, or UDID) on macOS,
+   * boots it headless via `xcrun simctl boot` (without launching Simulator.app),
+   * waits for boot completion, and returns its UDID.
+   */
+  private async ensureIosSimulatorHeadlessBoot(targetId: string, env: NodeJS.ProcessEnv): Promise<string> {
+    if (process.platform !== 'darwin') {
+      throw new Error('iOS Simulator is only available on macOS with Xcode installed.')
+    }
+    const listSimulators = async (): Promise<SimctlDevice[]> => {
+      try {
+        const { stdout } = await execFileAsync('xcrun', ['simctl', 'list', 'devices', 'available', '-j'], {
+          env,
+          timeout: 10_000
+        })
+        return parseSimctlDevices(stdout)
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error)
+        throw new Error(`Failed to list iOS Simulators via xcrun simctl: ${msg}`)
+      }
+    }
+
+    const devices = await listSimulators()
+    const target = resolveSimctlTarget(devices, targetId)
+    if (!target) {
+      throw new Error('No available iOS Simulator found. Install an iOS Simulator runtime in Xcode first.')
+    }
+    if (target.state.toLowerCase() === 'booted') {
+      return target.udid
+    }
+
+    if (target.state.toLowerCase() !== 'booting') {
+      try {
+        await execFileAsync('xcrun', ['simctl', 'boot', target.udid], { env, timeout: 30_000 })
+      } catch (error) {
+        const details = `${error instanceof Error ? error.message : String(error)} ${String((error as { stderr?: unknown })?.stderr ?? '')}`.toLowerCase()
+        if (!details.includes('current state: booted') && !details.includes('current state: booting')) {
+          throw new Error(`Failed to boot headless iOS Simulator ${target.name}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+    }
+
+    const deadline = Date.now() + 90_000
+    try {
+      await execFileAsync('xcrun', ['simctl', 'bootstatus', target.udid, '-b'], { env, timeout: 90_000 })
+      return target.udid
+    } catch {
+      while (Date.now() < deadline && !this.disposed) {
+        const refreshed = await listSimulators().catch(() => [])
+        const current = refreshed.find(d => d.udid === target.udid)
+        if (current?.state.toLowerCase() === 'booted') return target.udid
+        await new Promise(resolve => setTimeout(resolve, 1000))
+      }
+      throw new Error(`Timed out waiting for headless iOS Simulator ${target.name} to boot.`)
     }
   }
 
