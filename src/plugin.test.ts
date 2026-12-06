@@ -6,6 +6,7 @@ import test from 'node:test'
 import { parseAnalyzeMachine, parseExtensionName, platformTypeOf, splitMachineLine } from './analyze.ts'
 import { buildDevToolsPageUrl, parseDevToolsLine, parseDtdLine } from './dtd.ts'
 import {
+  parseDevicectlDevices,
   parseOrcaAttachedSessions,
   parseOrcaEmulatorDevices,
   parseSimctlDevices,
@@ -337,4 +338,39 @@ test('parseSimctlDevices, resolveSimctlTarget and pickPreferredOrcaDevice prefer
   assert.equal(pickPreferredOrcaDevice(orcaDevices, { platform: 'darwin', hasIos: true, hasAndroid: true })?.id, 'IPHONE-NEW')
   assert.equal(pickPreferredOrcaDevice(orcaDevices, { platform: 'darwin', hasIos: false, hasAndroid: true })?.id, 'myPhone')
   assert.equal(pickPreferredOrcaDevice(orcaDevices, { platform: 'win32', hasIos: true, hasAndroid: true })?.id, 'myPhone')
+})
+
+test('parseDevicectlDevices extracts paired physical iPhones and sorts connected first', () => {
+  const sample = JSON.stringify({
+    result: {
+      devices: [
+        {
+          identifier: 'SIM-1',
+          hardwareProperties: { platform: 'iOS', reality: 'virtual', udid: 'SIM-1' },
+          deviceProperties: { name: 'Simulator' },
+          connectionProperties: { tunnelState: 'connected', pairingState: 'paired' }
+        },
+        {
+          identifier: '4CE65DA7-BC2A-5849-8236-59E5C01DA0BB',
+          hardwareProperties: { platform: 'iOS', reality: 'physical', marketingName: 'iPhone SE', udid: '00008030-001D28D63CEB802E' },
+          deviceProperties: { name: 'iPhone', osVersionNumber: '27.2.1', developerModeStatus: 'enabled' },
+          connectionProperties: { tunnelState: 'unavailable', pairingState: 'paired' }
+        },
+        {
+          identifier: 'CORE-2',
+          hardwareProperties: { platform: 'iOS', reality: 'physical', marketingName: 'iPhone 16 Pro', udid: '00008140-0001' },
+          deviceProperties: { name: 'Tung iPhone', osVersionNumber: '26.4', developerModeStatus: 'enabled' },
+          connectionProperties: { tunnelState: 'connected', transportType: 'localNetwork', pairingState: 'paired' }
+        }
+      ]
+    }
+  })
+  const parsed = parseDevicectlDevices(sample)
+  assert.equal(parsed.length, 2)
+  assert.equal(parsed[0].udid, '00008140-0001')
+  assert.equal(parsed[0].tunnelState, 'connected')
+  assert.equal(parsed[0].transportType, 'localNetwork')
+  assert.equal(parsed[1].udid, '00008030-001D28D63CEB802E')
+  assert.equal(parsed[1].model, 'iPhone SE')
+  assert.equal(parsed[1].osVersion, '27.2.1')
 })

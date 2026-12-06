@@ -86,6 +86,18 @@ export interface OrcaEmulatorSession {
   streamUrl: string | null
 }
 
+export interface PhysicalIosDevice {
+  identifier: string
+  udid: string
+  name: string
+  model: string | null
+  osVersion: string | null
+  tunnelState: string
+  transportType: string | null
+  pairingState: string
+  developerMode: string | null
+}
+
 export interface AndroidImage {
   id: string
   label: string
@@ -304,6 +316,8 @@ export interface Snapshot {
   orcaEmulators: OrcaEmulatorDevice[]
   /** Devices currently attached to Orca's built-in Emulator view (`orca emulator list`). */
   orcaAttachedEmulators: OrcaEmulatorSession[]
+  /** Paired physical iPhones/iPads discovered via Xcode `xcrun devicectl`. */
+  physicalIosDevices: PhysicalIosDevice[]
   /** Mirrors the autoAttachEmulatorOnRun setting so the Run tab can toggle it in 1 click. */
   autoAttachEmulatorOnRun: boolean
   /** Mirrors the autoOpenDevToolsOnRun setting so the Run tab can toggle it in 1 click. */
@@ -355,6 +369,7 @@ export function emptySnapshot(): Snapshot {
     devToolsExtensions: [],
     orcaEmulators: [],
     orcaAttachedEmulators: [],
+    physicalIosDevices: [],
     autoAttachEmulatorOnRun: true,
     autoOpenDevToolsOnRun: false,
     headlessScrcpyOnAttach: true

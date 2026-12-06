@@ -23,7 +23,9 @@ import {
   focusFirstPane,
   listOrcaAttachedEmulators,
   listOrcaEmulatorDevices,
+  listPhysicalIosDevices,
   openEditorAt,
+  openIphoneMirroring,
   openPluginPanel,
   OrcaBrowserTabs,
   parseSimctlDevices,
@@ -58,6 +60,7 @@ import {
   type OrcaEmulatorDevice,
   type OrcaEmulatorSession,
   type PackageInfo,
+  type PhysicalIosDevice,
   type PlatformOverride,
   type ProblemsState,
   type Project,
@@ -123,6 +126,7 @@ export class FlutterTools {
   private analyzeSeq = new Map<string, number>()
   private devices = new Map<string, DeviceCache>()
   private orcaEmulatorCache = new Map<string, { devices: OrcaEmulatorDevice[]; attached: OrcaEmulatorSession[]; loaded: boolean }>()
+  private physicalIosCache: PhysicalIosDevice[] = []
   private scrcpyProcesses = new Map<string, ManagedProcess>()
   private browserTabs = new OrcaBrowserTabs()
   private outputServer: OutputConsoleServer
@@ -294,21 +298,28 @@ export class FlutterTools {
     const hasDevice = currentDeviceId !== ''
     let deviceLabel = 'No device'
     let deviceIsMobile = false
+    let deviceIsPhysicalIos = false
     if (currentDeviceId) {
       for (const cache of this.devices.values()) {
         const hit = cache.devices.find(d => d.id === currentDeviceId)
         if (hit) {
           deviceLabel = hit.name
           deviceIsMobile = hit.platformType === 'android' || hit.platformType === 'ios'
+          deviceIsPhysicalIos = hit.platformType === 'ios' && !hit.emulator
           break
         }
+      }
+      if (!deviceIsPhysicalIos && this.physicalIosCache.some(p => p.udid === currentDeviceId || p.identifier === currentDeviceId)) {
+        deviceIsPhysicalIos = true
+        deviceIsMobile = true
       }
       if (deviceLabel === 'No device') deviceLabel = currentDeviceId
     }
     const workspaceOrcaCache = sel ? this.orcaEmulatorCache.get(sel.workspaceId) : undefined
     const hasMobileVirtual =
       (workspaceOrcaCache?.devices.some(d => d.backend === 'android' || d.backend === 'ios') ?? false) ||
-      [...this.devices.values()].some(c => c.emulators.some(e => e.platform === 'ios' || e.platform.toLowerCase().includes('android')))
+      [...this.devices.values()].some(c => c.emulators.some(e => e.platform === 'ios' || e.platform.toLowerCase().includes('android'))) ||
+      this.physicalIosCache.some(p => p.tunnelState.toLowerCase() === 'connected')
 
     let errors = 0
     let warnings = 0
@@ -343,7 +354,7 @@ export class FlutterTools {
     })
     setBar({ id: 'stop', text: 'Stop', tone: 'danger', visible: hasActive })
     setBar({ id: 'devtools', text: 'DevTools', visible: inspectable })
-    setBar({ id: 'emulator', text: 'Start Device', visible: (hasDevice && deviceIsMobile) || (!hasActive && hasMobileVirtual) })
+    setBar({ id: 'emulator', text: deviceIsPhysicalIos ? 'iPhone Mirroring' : 'Start Device', visible: (hasDevice && deviceIsMobile) || (!hasActive && hasMobileVirtual) })
     setBar({ id: 'flutter', text: runText, tone, visible: true })
   }
 
@@ -554,6 +565,7 @@ export class FlutterTools {
       snapshot.orcaEmulators = orcaEmu.devices
       snapshot.orcaAttachedEmulators = orcaEmu.attached
     }
+    snapshot.physicalIosDevices = this.physicalIosCache
     snapshot.sessions = [...this.sessions.values()]
       .filter(session => session.state.workspaceId === workspace.id)
       .map(session => ({ ...session.state }))
@@ -648,9 +660,11 @@ export class FlutterTools {
   }
 
   private async loadOrcaEmulators(workspace: Workspace): Promise<void> {
-    const [devices, attached] = await Promise.all([
+    const env = await this.toolEnv().catch(() => process.env)
+    const [devices, attached, physical] = await Promise.all([
       listOrcaEmulatorDevices(workspace.path).catch(() => null),
-      listOrcaAttachedEmulators(workspace.path).catch(() => null)
+      listOrcaAttachedEmulators(workspace.path).catch(() => null),
+      listPhysicalIosDevices(env).catch(() => null)
     ])
     const prev = this.orcaEmulatorCache.get(workspace.id)
     this.orcaEmulatorCache.set(workspace.id, {
@@ -658,6 +672,7 @@ export class FlutterTools {
       attached: attached ?? prev?.attached ?? [],
       loaded: true
     })
+    if (physical) this.physicalIosCache = physical
   }
 
   async refreshOrcaEmulators(selection: Selection): Promise<void> {
@@ -686,8 +701,16 @@ export class FlutterTools {
     if (!targetId) {
       await this.loadOrcaEmulators(workspace)
       const discovered = this.orcaEmulatorCache.get(workspace.id)?.devices ?? []
-      const picked = pickPreferredOrcaDevice(discovered, { hasIos: hasIosFolder, hasAndroid: hasAndroidFolder })
-      if (picked) targetId = picked.id
+      const runningDiscovered = discovered.find(d => d.state === 'booted' || d.state === 'booting')
+      const connectedPhysicalIos = this.physicalIosCache.find(p => p.tunnelState.toLowerCase() === 'connected')
+      if (runningDiscovered) {
+        targetId = runningDiscovered.id
+      } else if (connectedPhysicalIos && (!hasAndroidFolder || hasIosFolder)) {
+        targetId = connectedPhysicalIos.udid
+      } else {
+        const picked = pickPreferredOrcaDevice(discovered, { hasIos: hasIosFolder, hasAndroid: hasAndroidFolder })
+        if (picked) targetId = picked.id
+      }
     }
     if (!targetId) {
       const emus = this.devices.get(this.deviceCacheKey(tools))?.emulators ?? []
@@ -705,6 +728,34 @@ export class FlutterTools {
     const knownDevice = cache?.devices.find(d => d.id === targetId)
     if (knownDevice && knownDevice.platformType && !['android', 'ios'].includes(knownDevice.platformType)) {
       throw new Error(`Orca Emulator supports iOS and Android devices (${knownDevice.name} is ${knownDevice.platformType}).`)
+    }
+    const physicalIos =
+      (knownDevice?.platformType === 'ios' && !knownDevice.emulator
+        ? this.physicalIosCache.find(p => p.udid === targetId || p.identifier === targetId) ?? {
+            identifier: targetId,
+            udid: targetId,
+            name: knownDevice.name,
+            model: null,
+            osVersion: null,
+            tunnelState: 'connected',
+            transportType: null,
+            pairingState: 'paired',
+            developerMode: null
+          }
+        : this.physicalIosCache.find(p => p.udid === targetId || p.identifier === targetId)) ?? null
+    if (physicalIos) {
+      const msg = await openIphoneMirroring()
+      await this.refresh(selection).catch(() => {})
+      const refreshedDevices = this.devices.get(this.deviceCacheKey(tools))?.devices ?? []
+      const matched = refreshedDevices.find(d => d.id === physicalIos.udid || d.id === physicalIos.identifier)
+      if (matched) {
+        const opts = await this.savedOptions(selection)
+        if (opts.deviceId !== matched.id) await this.saveOptions(selection, { ...opts, deviceId: matched.id })
+      }
+      this.lastSelection = selection
+      this.updateStatusBar()
+      this.changed(workspace.id)
+      return `${msg} (${physicalIos.name})`
     }
     const orcaDev = this.orcaEmulatorCache.get(workspace.id)?.devices.find(d => d.id === targetId)
     const flutterEmu = cache?.emulators.find(e => e.id === targetId)
@@ -1605,7 +1656,8 @@ export class FlutterTools {
     toolSettings: ToolSettings
   ): Promise<void> {
     const targetDev = knownDevices.find(d => d.id === deviceId)
-    const isMobile = !targetDev?.platformType || targetDev.platformType === 'android' || targetDev.platformType === 'ios'
+    const isPhysicalIos = targetDev?.platformType === 'ios' && !targetDev.emulator
+    const isMobile = !isPhysicalIos && (!targetDev?.platformType || targetDev.platformType === 'android' || targetDev.platformType === 'ios')
 
     const existingAttached =
       toolSettings.autoAttachEmulatorOnRun !== false && isMobile

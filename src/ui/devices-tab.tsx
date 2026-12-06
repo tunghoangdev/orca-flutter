@@ -163,6 +163,9 @@ export function DevicesTab() {
   const disabled = !idle || state.jobs.some(job => job.status === 'running')
   const target = read(options).deviceId
   const targetDevice = state.devices.find(device => device.id === target)
+  const targetIsPhysicalIos =
+    (!!targetDevice && targetDevice.platformType === 'ios' && !targetDevice.emulator) ||
+    state.physicalIosDevices.some(p => p.udid === target || p.identifier === target)
   const targetCanAttach = !!targetDevice && (targetDevice.platformType === 'android' || targetDevice.platformType === 'ios')
   const attachedSet = new Set(state.orcaAttachedEmulators.map(s => s.deviceUdid))
   const runningDeviceIds = new Set(state.devices.map(d => d.id))
@@ -212,11 +215,14 @@ export function DevicesTab() {
             <List label="Connected devices">
               {state.devices.map(device => {
                 const isMobile = device.platformType === 'android' || device.platformType === 'ios'
-                const attachSuffix = isMobile
-                  ? attachedSet.has(device.id)
-                    ? ' · attached in Orca'
-                    : ' · click to attach in Orca'
-                  : ''
+                const isPhysicalIos = device.platformType === 'ios' && !device.emulator
+                const attachSuffix = isPhysicalIos
+                  ? ' · click to open iPhone Mirroring'
+                  : isMobile
+                    ? attachedSet.has(device.id)
+                      ? ' · attached in Orca'
+                      : ' · click to attach in Orca'
+                    : ''
                 return (
                   <ListItem
                     key={device.id}
@@ -239,9 +245,16 @@ export function DevicesTab() {
           <Row gap="sm" justify="between" align="center" wrap>
             {target ? <Badge tone="accent">{`Target: ${targetDevice?.name ?? target}`}</Badge> : <Text muted size="xs">Select a device as run target.</Text>}
             <Row gap="xs">
-              {targetCanAttach ? (
-                <Button size="sm" variant="outline" icon="layers" tooltip="Attach this target device in Orca Emulator" disabled={!idle} onPress={() => actions.attachOrcaEmulator(target)}>
-                  Show in Orca
+              {targetCanAttach || targetIsPhysicalIos ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  icon="layers"
+                  tooltip={targetIsPhysicalIos ? 'Open macOS iPhone Mirroring for this physical iPhone' : 'Attach this target device in Orca Emulator'}
+                  disabled={!idle}
+                  onPress={() => actions.attachOrcaEmulator(target)}
+                >
+                  {targetIsPhysicalIos ? 'iPhone Mirroring' : 'Show in Orca'}
                 </Button>
               ) : null}
               <Button size="sm" variant="outline" icon="refresh" disabled={!idle} onPress={actions.refresh}>Refresh</Button>
@@ -249,6 +262,38 @@ export function DevicesTab() {
           </Row>
         </Stack>
       </Card>
+
+      {state.physicalIosDevices.length > 0 ? (
+        <Card title="Paired Physical iPhones (Xcode)" description="Paired iOS devices detected via Xcode (devicectl). Click to open macOS iPhone Mirroring.">
+          <List label="Physical iPhones">
+            {state.physicalIosDevices.map(dev => {
+              const connectedFlutter = state.devices.find(d => d.id === dev.udid || d.id === dev.identifier)
+              const meta = [
+                dev.model,
+                dev.osVersion ? `iOS ${dev.osVersion}` : null,
+                dev.tunnelState,
+                dev.developerMode && dev.developerMode !== 'enabled' ? 'Developer Mode off' : null
+              ]
+                .filter(Boolean)
+                .join(' · ')
+              return (
+                <ListItem
+                  key={dev.udid}
+                  title={dev.name}
+                  description={`${meta} · ${dev.udid} · click to open iPhone Mirroring`}
+                  icon="rocket"
+                  current={connectedFlutter?.id === target}
+                  disabled={!idle}
+                  onPress={() => {
+                    if (connectedFlutter) actions.useDevice(connectedFlutter.id)
+                    void actions.attachOrcaEmulator(dev.udid)
+                  }}
+                />
+              )
+            })}
+          </List>
+        </Card>
+      ) : null}
 
       {sdkVirtualDevices.length > 0 ? (
         <Card title="SDK Emulators & Simulators" description="Click any offline virtual device to start it headless and attach directly into Orca.">

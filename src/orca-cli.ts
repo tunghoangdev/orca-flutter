@@ -2,11 +2,12 @@
 // 1. Opening files in Orca's editor at an exact 1-based line and column (`orca file open --line --column --focus`).
 // 2. Opening DevTools & Widget Preview INSIDE Orca browser tabs, REUSING a single tab instead of spamming new tabs.
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { buildToolEnv } from './env.ts'
-import type { DevToolsTabMode, OrcaEmulatorDevice, OrcaEmulatorSession } from './types.ts'
+import type { DevToolsTabMode, OrcaEmulatorDevice, OrcaEmulatorSession, PhysicalIosDevice } from './types.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -544,6 +545,81 @@ export function parseOrcaAttachedSessions(stdout: string): OrcaEmulatorSession[]
     })
   }
   return result
+}
+
+export function parseDevicectlDevices(stdout: string): PhysicalIosDevice[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stdout)
+  } catch {
+    return []
+  }
+  const raw = (parsed as { result?: { devices?: unknown } })?.result?.devices
+  if (!Array.isArray(raw)) return []
+  const devices: PhysicalIosDevice[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const row = item as Record<string, unknown>
+    const hw = (row.hardwareProperties && typeof row.hardwareProperties === 'object' ? row.hardwareProperties : {}) as Record<string, unknown>
+    const dev = (row.deviceProperties && typeof row.deviceProperties === 'object' ? row.deviceProperties : {}) as Record<string, unknown>
+    const conn = (row.connectionProperties && typeof row.connectionProperties === 'object' ? row.connectionProperties : {}) as Record<string, unknown>
+    const platform = typeof hw.platform === 'string' ? hw.platform : ''
+    const reality = typeof hw.reality === 'string' ? hw.reality : ''
+    if (!/^(ios|ipados)$/i.test(platform) || (reality && reality !== 'physical')) continue
+    const identifier = typeof row.identifier === 'string' ? row.identifier : ''
+    const udid = typeof hw.udid === 'string' && hw.udid ? hw.udid : identifier
+    if (!udid) continue
+    devices.push({
+      identifier: identifier || udid,
+      udid,
+      name: typeof dev.name === 'string' && dev.name ? dev.name : udid,
+      model: typeof hw.marketingName === 'string' && hw.marketingName ? hw.marketingName : null,
+      osVersion: typeof dev.osVersionNumber === 'string' && dev.osVersionNumber ? dev.osVersionNumber : null,
+      tunnelState: typeof conn.tunnelState === 'string' && conn.tunnelState ? conn.tunnelState : 'unknown',
+      transportType: typeof conn.transportType === 'string' && conn.transportType ? conn.transportType : null,
+      pairingState: typeof conn.pairingState === 'string' && conn.pairingState ? conn.pairingState : 'unknown',
+      developerMode: typeof dev.developerModeStatus === 'string' && dev.developerModeStatus ? dev.developerModeStatus : null
+    })
+  }
+  const rank = (state: string) => (state.toLowerCase() === 'connected' ? 0 : 1)
+  return devices.sort((a, b) => rank(a.tunnelState) - rank(b.tunnelState) || a.name.localeCompare(b.name))
+}
+
+export async function listPhysicalIosDevices(env: NodeJS.ProcessEnv = buildToolEnv()): Promise<PhysicalIosDevice[]> {
+  if (process.platform !== 'darwin') return []
+  const dir = mkdtempSync(path.join(tmpdir(), 'orca-devicectl-'))
+  const outFile = path.join(dir, 'devices.json')
+  try {
+    await execFileAsync(
+      'xcrun',
+      ['devicectl', 'list', 'devices', '--quiet', '--timeout', '5', '--json-output', outFile],
+      { env, timeout: 10_000 }
+    )
+    if (!existsSync(outFile)) return []
+    return parseDevicectlDevices(readFileSync(outFile, 'utf8'))
+  } catch {
+    return []
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** Opens macOS iPhone Mirroring (or QuickTime Player fallback on older macOS) for a paired physical iPhone. */
+export async function openIphoneMirroring(): Promise<string> {
+  if (process.platform !== 'darwin') {
+    throw new Error('iPhone Mirroring is only available on macOS.')
+  }
+  const mirroringApp = '/System/Applications/iPhone Mirroring.app'
+  if (existsSync(mirroringApp)) {
+    await execFileAsync('open', ['-a', mirroringApp], { timeout: 10_000 })
+    return 'Opened iPhone Mirroring'
+  }
+  const quickTimeApp = '/System/Applications/QuickTime Player.app'
+  if (existsSync(quickTimeApp)) {
+    await execFileAsync('open', ['-a', quickTimeApp], { timeout: 10_000 })
+    return 'Opened QuickTime Player (use File -> New Movie Recording -> select iPhone)'
+  }
+  throw new Error('iPhone Mirroring.app was not found (requires macOS 15 Sequoia or later).')
 }
 
 export async function listOrcaEmulatorDevices(worktree?: string): Promise<OrcaEmulatorDevice[]> {

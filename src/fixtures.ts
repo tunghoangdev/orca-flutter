@@ -35,6 +35,7 @@ export function previewSnapshot(): Snapshot {
     orcaAttachedEmulators: [
       { backend: 'android', deviceUdid: 'emulator-5554', streamUrl: 'scrcpy://emulator-5554' }
     ],
+    physicalIosDevices: [],
     autoAttachEmulatorOnRun: true,
     autoOpenDevToolsOnRun: false,
     headlessScrcpyOnAttach: true

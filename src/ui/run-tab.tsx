@@ -69,10 +69,14 @@ export function RunTab({ project, session }: { project?: Project; session?: Sess
   const isRunning = active(session)
   const locked = disabled || isRunning
   const targetDevice = state.devices.find(device => device.id === run.deviceId)
+  const targetIsPhysicalIos =
+    (!!targetDevice && targetDevice.platformType === 'ios' && !targetDevice.emulator) ||
+    state.physicalIosDevices.some(p => p.udid === run.deviceId || p.identifier === run.deviceId)
   const canAttachEmulator = !!targetDevice && (targetDevice.platformType === 'android' || targetDevice.platformType === 'ios')
   const hasMobileVirtual =
     state.orcaEmulators.some(d => d.backend === 'android' || d.backend === 'ios') ||
-    state.emulators.some(e => e.platform === 'ios' || e.platform.toLowerCase().includes('android'))
+    state.emulators.some(e => e.platform === 'ios' || e.platform.toLowerCase().includes('android')) ||
+    state.physicalIosDevices.some(p => p.tunnelState.toLowerCase() === 'connected')
 
   if (project?.kind !== 'flutter') {
     return <Callout title="Dart package" icon="info">Use Problems, Tests, Tools and Packages for this package. Run, Build and DevTools need a Flutter project.</Callout>
@@ -93,11 +97,17 @@ export function RunTab({ project, session }: { project?: Project; session?: Sess
               size="md"
               variant="outline"
               icon="layers"
-              tooltip={canAttachEmulator ? 'Attach & show target device in Orca Emulator (split right)' : 'Boot headless iOS/Android simulator & attach in Orca'}
+              tooltip={
+                targetIsPhysicalIos
+                  ? 'Open macOS iPhone Mirroring for this physical iPhone'
+                  : canAttachEmulator
+                    ? 'Attach & show target device in Orca Emulator (split right)'
+                    : 'Boot headless iOS/Android simulator & attach in Orca'
+              }
               disabled={disabled}
               onPress={() => actions.attachOrcaEmulator(canAttachEmulator ? run.deviceId : undefined)}
             >
-              Emulator
+              {targetIsPhysicalIos ? 'iPhone Mirroring' : 'Emulator'}
             </Button>
           ) : null}
         </Row>
