@@ -28,7 +28,9 @@ import {
   openIphoneMirroring,
   openPluginPanel,
   OrcaBrowserTabs,
+  parseDevicectlDevices,
   parseSimctlDevices,
+  pickPreferredFlutterDevice,
   pickPreferredOrcaDevice,
   resolveSimctlTarget,
   type SimctlDevice
@@ -576,13 +578,21 @@ export class FlutterTools {
     return snapshot
   }
 
-  async saveOptions(selection: Selection, options: RunOptions): Promise<void> {
-    await this.selected(selection)
+  async saveOptions(selection: Selection, options: RunOptions, source: 'user' | 'auto' = 'user'): Promise<void> {
+    const { workspace, project } = await this.selected(selection)
     const value = coerceOptions(options)
     checkOptions(value)
     const key = sessionKey(selection.workspaceId, selection.projectPath)
     await this.orca.storage.set(`run:${key}`, value)
     this.options.set(key, value)
+    if (source === 'user' && value.deviceId) {
+      const toolSettings = await this.settings().catch(() => ({} as ToolSettings))
+      const env = await this.toolEnv(toolSettings).catch(() => process.env)
+      const tools = resolveTools(project, workspace, toolSettings, env)
+      const dev = this.devices.get(this.deviceCacheKey(tools))?.devices.find(d => d.id === value.deviceId)
+      const isNonMobile = !!dev?.platformType && dev.platformType !== 'ios' && dev.platformType !== 'android'
+      await this.orca.storage.set(`devicePinned:${key}`, isNonMobile ? value.deviceId : null).catch(() => {})
+    }
     this.updateStatusBar()
     void this.syncTooling()
   }
@@ -648,11 +658,14 @@ export class FlutterTools {
     }
     cache.notice = [...new Set(notices)].join('\n')
     this.devices.set(this.deviceCacheKey(tools), cache)
-    // Auto-select a connected mobile device (or first device) if none is picked yet or if the saved device is gone
+    // Auto-select a connected mobile device (upgrading from an unpinned desktop/web fallback when a phone connects)
+    const key = sessionKey(selection.workspaceId, selection.projectPath)
     const opts = await this.savedOptions(selection)
-    if (cache.devices.length > 0 && (!opts.deviceId || !cache.devices.some(d => d.id === opts.deviceId))) {
-      const preferred = cache.devices.find(d => d.platformType === 'ios' || d.platformType === 'android') ?? cache.devices[0]
-      await this.saveOptions(selection, { ...opts, deviceId: preferred.id })
+    const pinnedRaw = await this.orca.storage.get(`devicePinned:${key}`).catch(() => null)
+    const pinnedDeviceId = typeof pinnedRaw === 'string' && pinnedRaw ? pinnedRaw : null
+    const preferred = pickPreferredFlutterDevice(cache.devices, opts.deviceId, pinnedDeviceId)
+    if (preferred && preferred.id !== opts.deviceId) {
+      await this.saveOptions(selection, { ...opts, deviceId: preferred.id }, 'auto')
     }
     await this.loadOrcaEmulators(workspace)
     this.changed(workspace.id)

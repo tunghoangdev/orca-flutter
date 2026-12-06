@@ -54,7 +54,8 @@ let generation = 0
 export const setSignal = (value: AbortSignal) => { signal = value }
 
 export function applySnapshot(value: Snapshot): void {
-  const previous = read(snapshot).selection
+  const prevSnap = read(snapshot)
+  const previous = prevSnap.selection
   if (!previous || previous.workspaceId !== value.selection?.workspaceId || previous.projectPath !== value.selection?.projectPath) {
     set(options, value.options)
     set(build, value.build)
@@ -63,7 +64,8 @@ export function applySnapshot(value: Snapshot): void {
     // Keep deviceId in sync when auto-refresh, Next Device, or Attach Orca Emulator picks a device on the worker.
     const currentOpts = read(options)
     const deviceStillValid = value.devices.length === 0 || value.devices.some(d => d.id === currentOpts.deviceId)
-    if ((!currentOpts.deviceId || !deviceStillValid) && value.options.deviceId) {
+    const workerUpdatedDevice = !!value.options.deviceId && value.options.deviceId !== prevSnap.options.deviceId
+    if ((!currentOpts.deviceId || !deviceStillValid || workerUpdatedDevice) && value.options.deviceId) {
       set(options, { ...currentOpts, deviceId: value.options.deviceId })
     }
   }

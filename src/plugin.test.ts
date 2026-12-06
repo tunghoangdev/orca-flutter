@@ -10,6 +10,7 @@ import {
   parseOrcaAttachedSessions,
   parseOrcaEmulatorDevices,
   parseSimctlDevices,
+  pickPreferredFlutterDevice,
   pickPreferredOrcaDevice,
   resolveSimctlTarget
 } from './orca-cli.ts'
@@ -373,4 +374,21 @@ test('parseDevicectlDevices extracts paired physical iPhones and sorts connected
   assert.equal(parsed[1].udid, '00008030-001D28D63CEB802E')
   assert.equal(parsed[1].model, 'iPhone SE')
   assert.equal(parsed[1].osVersion, '27.2.1')
+})
+
+test('pickPreferredFlutterDevice auto-upgrades unpinned desktop fallback to connected mobile device', () => {
+  const desktopOnly = [{ id: 'macos', name: 'macOS', platform: 'darwin', platformType: 'macos', emulator: false, emulatorId: null }]
+  assert.equal(pickPreferredFlutterDevice(desktopOnly, '', null)?.id, 'macos')
+
+  const withPhone = [
+    { id: 'macos', name: 'macOS', platform: 'darwin', platformType: 'macos', emulator: false, emulatorId: null },
+    { id: '0EAF8CF4-1234', name: 'iPhone 16', platform: 'ios', platformType: 'ios', emulator: true, emulatorId: null },
+    { id: '00008030-1234', name: 'iPhone', platform: 'ios', platformType: 'ios', emulator: false, emulatorId: null }
+  ]
+  // Unpinned macOS fallback upgrades to physical iPhone first
+  assert.equal(pickPreferredFlutterDevice(withPhone, 'macos', null)?.id, '00008030-1234')
+  // Explicitly pinned macOS stays on macOS
+  assert.equal(pickPreferredFlutterDevice(withPhone, 'macos', 'macos'), null)
+  // Already on mobile simulator stays on that simulator
+  assert.equal(pickPreferredFlutterDevice(withPhone, '0EAF8CF4-1234', null), null)
 })

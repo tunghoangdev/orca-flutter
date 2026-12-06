@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { buildToolEnv } from './env.ts'
-import type { DevToolsTabMode, OrcaEmulatorDevice, OrcaEmulatorSession, PhysicalIosDevice } from './types.ts'
+import type { Device, DevToolsTabMode, OrcaEmulatorDevice, OrcaEmulatorSession, PhysicalIosDevice } from './types.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -547,6 +547,26 @@ export function parseOrcaAttachedSessions(stdout: string): OrcaEmulatorSession[]
   return result
 }
 
+/** Picks the best connected Flutter device on refresh, preferring physical/virtual mobile over unpinned desktop fallback. */
+export function pickPreferredFlutterDevice(
+  devices: Device[],
+  currentDeviceId: string,
+  pinnedDeviceId: string | null
+): Device | null {
+  if (!devices.length) return null
+  const current = devices.find(d => d.id === currentDeviceId)
+  const currentIsMobile = current?.platformType === 'ios' || current?.platformType === 'android'
+  if (currentIsMobile) return null
+  const mobile =
+    devices.find(d => !d.emulator && (d.platformType === 'ios' || d.platformType === 'android')) ??
+    devices.find(d => d.platformType === 'ios' || d.platformType === 'android') ??
+    null
+  if (!current) return mobile ?? devices[0]
+  if (mobile && pinnedDeviceId !== current.id) return mobile
+  return null
+}
+
+/** Parses `xcrun devicectl list devices --json-output` into paired physical iOS devices sorted connected-first. */
 export function parseDevicectlDevices(stdout: string): PhysicalIosDevice[] {
   let parsed: unknown
   try {
