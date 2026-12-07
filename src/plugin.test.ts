@@ -6,10 +6,12 @@ import test from 'node:test'
 import { parseAnalyzeMachine, parseExtensionName, platformTypeOf, splitMachineLine } from './analyze.ts'
 import { buildDevToolsPageUrl, parseDevToolsLine, parseDtdLine } from './dtd.ts'
 import {
+  formatStatusBarDeviceLabel,
   parseDevicectlDevices,
   parseOrcaAttachedSessions,
   parseOrcaEmulatorDevices,
   parseSimctlDevices,
+  pickNextFlutterDevice,
   pickPreferredFlutterDevice,
   pickPreferredOrcaDevice,
   resolveSimctlTarget
@@ -19,6 +21,7 @@ import { buildToolEnv, mergePaths, parseMarkedNullEnv, resolveExecutableOnPath }
 import { spawnSpec } from './process.ts'
 import { runArgs, buildArgs, splitArgs } from './args.ts'
 import { defaultBuild, defaultOptions } from './types.ts'
+import { sessionKey } from './projects.ts'
 
 test('splitMachineLine handles escaped pipes and backslashes', () => {
   const cols = splitMachineLine('ERROR|COMPILE_TIME_ERROR|undefined_identifier|/ws/lib/a.dart|12|5|3|Expected \\| or \\\\ here')
@@ -248,7 +251,7 @@ test('flutter.nextDevice opens Devices tab and scans without throwing when no de
           return { workspaceId: 'ws-test', branch: 'main', displayName: 'sample_app', terminals: [] }
         }
         if (method === 'settings.get') {
-          return { settings: { flutterSdkPath: path.join(tmpDir, 'missing-flutter-sdk') } }
+          return { settings: { flutterExecutable: path.join(tmpDir, 'missing-flutter') } }
         }
         return { ok: true }
       },
@@ -391,4 +394,131 @@ test('pickPreferredFlutterDevice auto-upgrades unpinned desktop fallback to conn
   assert.equal(pickPreferredFlutterDevice(withPhone, 'macos', 'macos'), null)
   // Already on mobile simulator stays on that simulator
   assert.equal(pickPreferredFlutterDevice(withPhone, '0EAF8CF4-1234', null), null)
+
+  // Cycling through connected devices and disambiguating duplicate names
+  const multi = [
+    { id: '192.168.1.68:5555', name: 'SM G986N', platform: 'android-arm64', platformType: 'android' as const, emulator: false, emulatorId: null },
+    { id: 'adb-R3CN-tls._adb-tls-connect._tcp', name: 'SM G986N', platform: 'android-arm64', platformType: 'android' as const, emulator: false, emulatorId: null },
+    { id: '00008030-1234', name: 'iPhone', platform: 'ios', platformType: 'ios' as const, emulator: false, emulatorId: null },
+    { id: 'macos', name: 'macOS', platform: 'darwin', platformType: 'macos' as const, emulator: false, emulatorId: null }
+  ]
+  assert.equal(pickNextFlutterDevice(multi, '')?.id, '192.168.1.68:5555')
+  assert.equal(pickNextFlutterDevice(multi, '192.168.1.68:5555')?.id, 'adb-R3CN-tls._adb-tls-connect._tcp')
+  assert.equal(pickNextFlutterDevice(multi, 'adb-R3CN-tls._adb-tls-connect._tcp')?.id, '00008030-1234')
+  assert.equal(pickNextFlutterDevice(multi, '00008030-1234')?.id, 'macos')
+  assert.equal(pickNextFlutterDevice(multi, 'macos')?.id, '192.168.1.68:5555')
+  assert.equal(formatStatusBarDeviceLabel(multi[0], multi), 'SM G986N (wifi)')
+  assert.equal(formatStatusBarDeviceLabel(multi[1], multi), 'SM G986N (tls)')
+  assert.equal(formatStatusBarDeviceLabel(multi[2], multi), 'iPhone')
+})
+
+test('flutter.nextDevice cycles and selects the next connected device directly without opening panel', async () => {
+  const tmpDir = mkdtempSync(path.join(tmpdir(), 'orca-flutter-next-'))
+  writeFileSync(path.join(tmpDir, 'pubspec.yaml'), 'name: sample_app\ndependencies:\n  flutter:\n    sdk: flutter\n', 'utf8')
+  mkdirSync(path.join(tmpDir, 'lib'), { recursive: true })
+  const fakeFlutter = path.join(tmpDir, process.platform === 'win32' ? 'flutter.cmd' : 'flutter')
+  const devicesJson = JSON.stringify([
+    { id: '00008030-1234', name: 'iPhone', isSupported: true, targetPlatform: 'ios', emulator: false },
+    { id: 'macos', name: 'macOS', isSupported: true, targetPlatform: 'darwin', emulator: false }
+  ])
+  if (process.platform === 'win32') {
+    writeFileSync(
+      fakeFlutter,
+      `@echo off\r\nif "%1"=="devices" echo ${devicesJson}\r\nif "%1"=="emulators" echo 0 emulators.\r\nif "%1"=="--version" echo {"frameworkVersion":"3.29.0"}\r\n`,
+      'utf8'
+    )
+  } else {
+    writeFileSync(
+      fakeFlutter,
+      `#!/bin/sh\ncase "$1" in\n  devices) printf '%s\\n' '${devicesJson}' ;;\n  emulators) printf '0 emulators.\\n' ;;\n  --version) printf '{"frameworkVersion":"3.29.0"}\\n' ;;\nesac\n`,
+      { mode: 0o755 }
+    )
+  }
+  const prevOrcaCli = process.env.ORCA_CLI
+  process.env.ORCA_CLI = path.join(tmpDir, 'nonexistent-orca-cli')
+
+  const commandHandlers = new Map<string, () => Promise<unknown>>()
+  const posted: { event: string; payload: unknown }[] = []
+  const statusUpdates: { id?: string; text?: string }[] = []
+  const store = new Map<string, unknown>()
+  const noopDispose = () => ({ dispose() {} })
+  const mockOrca: any = {
+    api: { major: 1, minor: 10 },
+    commands: {
+      register: (id: string, fn: () => Promise<unknown>) => {
+        commandHandlers.set(id, fn)
+        return noopDispose()
+      }
+    },
+    events: { on: () => noopDispose() },
+    hooks: { on: () => noopDispose() },
+    panels: {
+      handle: () => noopDispose(),
+      post: (event: string, payload: unknown) => { posted.push({ event, payload }) }
+    },
+    host: {
+      call: async (method: string, params?: unknown) => {
+        if (method === 'workspace.list') {
+          return { workspaces: [{ id: 'ws-test', kind: 'folder', name: 'sample_app', path: tmpDir, branch: null, hostId: 'local' }] }
+        }
+        if (method === 'workspace.readContext') {
+          return { workspaceId: 'ws-test', branch: 'main', displayName: 'sample_app', terminals: [] }
+        }
+        if (method === 'settings.get') {
+          return { settings: { flutterExecutable: fakeFlutter } }
+        }
+        if (method === 'statusBar.update' && params && typeof params === 'object') {
+          statusUpdates.push(params as { id?: string; text?: string })
+        }
+        return { ok: true }
+      },
+      has: () => true
+    },
+    storage: {
+      get: async (k: string) => store.get(k) ?? null,
+      set: async (k: string, v: unknown) => { store.set(k, v) },
+      delete: async (k: string) => { store.delete(k) },
+      keys: async () => [...store.keys()]
+    },
+    settings: { get: async () => undefined, set: async () => {} },
+    secrets: { get: async () => null, set: async () => {}, delete: async () => {} },
+    grantedCapabilities: ['workspace:read', 'workspace:write', 'storage:own', 'settings:own'],
+    log: () => {}
+  }
+
+  const { default: activate, deactivate } = await import('./worker.ts')
+  await activate(mockOrca)
+  try {
+    const handler = commandHandlers.get('flutter.nextDevice')
+    assert.ok(handler, 'flutter.nextDevice handler should be registered')
+
+    const runStorageKey = `run:${sessionKey('ws-test', '.')}`
+    const pinStorageKey = `devicePinned:${sessionKey('ws-test', '.')}`
+
+    // First click scans & auto-selects iPhone without opening Devices tab
+    const first = await handler()
+    assert.ok(String(first).includes('iPhone'), `Expected iPhone selection, got: ${String(first)}`)
+    assert.equal((store.get(runStorageKey) as { deviceId?: string })?.deviceId, '00008030-1234')
+    assert.equal(posted.some(p => p.event === 'tools.openTab'), false)
+
+    // Second click switches immediately to macOS and pins it
+    const second = await handler()
+    assert.ok(String(second).includes('macOS'), `Expected macOS selection, got: ${String(second)}`)
+    assert.equal((store.get(runStorageKey) as { deviceId?: string })?.deviceId, 'macos')
+    assert.equal(store.get(pinStorageKey), 'macos')
+    assert.equal(statusUpdates.filter(u => u.id === 'device').pop()?.text, 'macOS')
+
+    // Third click cycles back to iPhone and updates emulator label to iPhone Mirroring
+    const third = await handler()
+    assert.ok(String(third).includes('iPhone'), `Expected cycle back to iPhone, got: ${String(third)}`)
+    assert.equal((store.get(runStorageKey) as { deviceId?: string })?.deviceId, '00008030-1234')
+    assert.equal(statusUpdates.filter(u => u.id === 'device').pop()?.text, 'iPhone')
+    assert.equal(statusUpdates.filter(u => u.id === 'emulator').pop()?.text, 'iPhone Mirroring')
+    assert.equal(posted.some(p => p.event === 'tools.openTab'), false)
+  } finally {
+    if (prevOrcaCli === undefined) delete process.env.ORCA_CLI
+    else process.env.ORCA_CLI = prevOrcaCli
+    await deactivate()
+    rmSync(tmpDir, { recursive: true, force: true })
+  }
 })

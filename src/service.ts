@@ -21,6 +21,7 @@ import {
   detachOrcaEmulator as cliDetachOrcaEmulator,
   focusBrowserTab,
   focusFirstPane,
+  formatStatusBarDeviceLabel,
   listOrcaAttachedEmulators,
   listOrcaEmulatorDevices,
   listPhysicalIosDevices,
@@ -30,6 +31,7 @@ import {
   OrcaBrowserTabs,
   parseDevicectlDevices,
   parseSimctlDevices,
+  pickNextFlutterDevice,
   pickPreferredFlutterDevice,
   pickPreferredOrcaDevice,
   resolveSimctlTarget,
@@ -85,6 +87,7 @@ interface DeviceCache {
   images: AndroidImage[]
   sdkVersion: string
   notice: string
+  updatedAt: number
 }
 
 interface WorkspaceTooling extends ToolingHandle {
@@ -144,6 +147,7 @@ export class FlutterTools {
   private disposed = false
   private starting = new Set<string>()
   private autoRefreshing = new Set<string>()
+  private refreshInFlight = new Map<string, Promise<Snapshot | null>>()
   private reservedDevices = new Set<string>()
   private lastSelection: Selection | null = null
   private focusedIsFlutter = false
@@ -236,17 +240,32 @@ export class FlutterTools {
     await this.savedOptions(selection).catch(() => {})
     this.updateStatusBar()
 
-    // Warm up devices in background if not yet cached for this SDK.
+    // Warm up devices in background if not yet cached or stale (>30s) for this SDK.
     const toolSettings = await this.settings().catch(() => ({} as ToolSettings))
     const env = await this.toolEnv(toolSettings).catch(() => process.env)
     const tools = resolveTools(project, workspace, toolSettings, env)
     const cacheKey = this.deviceCacheKey(tools)
-    if (!this.devices.has(cacheKey) && !this.autoRefreshing.has(cacheKey)) {
-      this.autoRefreshing.add(cacheKey)
-      void this.refresh(selection)
-        .catch(() => {})
-        .finally(() => { this.autoRefreshing.delete(cacheKey) })
+    const cachedDevices = this.devices.get(cacheKey)
+    if (!cachedDevices || Date.now() - cachedDevices.updatedAt > 30_000) {
+      void this.backgroundRefresh(selection, cacheKey)
     }
+  }
+
+  private backgroundRefresh(selection: Selection, cacheKey: string): Promise<Snapshot | null> {
+    const existing = this.refreshInFlight.get(cacheKey)
+    if (existing) return existing
+    this.autoRefreshing.add(cacheKey)
+    const promise = this.refresh(selection)
+      .catch(err => {
+        this.orca.log(`Device scan warning: ${String(err)}`)
+        return null
+      })
+      .finally(() => {
+        this.autoRefreshing.delete(cacheKey)
+        if (this.refreshInFlight.get(cacheKey) === promise) this.refreshInFlight.delete(cacheKey)
+      })
+    this.refreshInFlight.set(cacheKey, promise)
+    return promise
   }
 
   private async toolEnv(settings?: ToolSettings): Promise<NodeJS.ProcessEnv> {
@@ -301,11 +320,13 @@ export class FlutterTools {
     let deviceLabel = 'No device'
     let deviceIsMobile = false
     let deviceIsPhysicalIos = false
+    let connectedDevices: Device[] = []
     if (currentDeviceId) {
       for (const cache of this.devices.values()) {
         const hit = cache.devices.find(d => d.id === currentDeviceId)
         if (hit) {
-          deviceLabel = hit.name
+          connectedDevices = cache.devices
+          deviceLabel = formatStatusBarDeviceLabel(hit, cache.devices)
           deviceIsMobile = hit.platformType === 'android' || hit.platformType === 'ios'
           deviceIsPhysicalIos = hit.platformType === 'ios' && !hit.emulator
           break
@@ -338,7 +359,11 @@ export class FlutterTools {
     const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
     const spinGlyph = SPINNER[this.spinFrame % SPINNER.length]
 
-    setBar({ id: 'device', text: deviceLabel, visible: true })
+    const deviceTooltip =
+      connectedDevices.length > 1
+        ? `${deviceLabel} (${currentDeviceId}) · Click to switch to next device (${connectedDevices.length} connected)`
+        : `${deviceLabel}${currentDeviceId ? ` (${currentDeviceId})` : ''} · Click to scan for devices`
+    setBar({ id: 'device', text: deviceLabel, tooltip: deviceTooltip, visible: true })
     setBar({ id: 'run', text: 'Run', tone: 'accent', visible: !hasActive && hasDevice })
     setBar({
       id: 'reload',
@@ -543,13 +568,7 @@ export class FlutterTools {
       snapshot.notice = deviceCache.notice
     } else {
       snapshot.notice = 'Detecting Flutter SDK and connected devices…'
-      if (!this.autoRefreshing.has(cacheKey)) {
-        this.autoRefreshing.add(cacheKey)
-        const targetSelection = snapshot.selection
-        void this.refresh(targetSelection)
-          .catch(err => this.orca.log(`Auto-refresh failed: ${String(err)}`))
-          .finally(() => { this.autoRefreshing.delete(cacheKey) })
-      }
+      void this.backgroundRefresh(snapshot.selection, cacheKey)
     }
     if (project.kind === 'flutter') {
       const types = [
@@ -620,7 +639,7 @@ export class FlutterTools {
     const toolSettings = await this.settings()
     const env = await this.toolEnv(toolSettings)
     const tools = resolveTools(project, workspace, toolSettings, env)
-    const cache: DeviceCache = { devices: [], emulators: [], images: await installedImages(tools.androidSdk), sdkVersion: '', notice: '' }
+    const cache: DeviceCache = { devices: [], emulators: [], images: await installedImages(tools.androidSdk), sdkVersion: '', notice: '', updatedAt: 0 }
     const notices: string[] = []
     for (const command of ['devices', 'emulators', '--version'] as const) {
       try {
@@ -657,6 +676,7 @@ export class FlutterTools {
       }
     }
     cache.notice = [...new Set(notices)].join('\n')
+    cache.updatedAt = Date.now()
     this.devices.set(this.deviceCacheKey(tools), cache)
     // Auto-select a connected mobile device (upgrading from an unpinned desktop/web fallback when a phone connects)
     const key = sessionKey(selection.workspaceId, selection.projectPath)
@@ -2293,46 +2313,78 @@ export class FlutterTools {
 
   async nextDevice(selection: Selection): Promise<string> {
     const { workspace, project } = await this.selected(selection)
+    const key = sessionKey(selection.workspaceId, selection.projectPath)
+    const activeSession = this.sessions.get(key)
+    const initialOpts = await this.savedOptions(selection)
+
     const toolSettings = await this.settings()
     const env = await this.toolEnv(toolSettings)
     const tools = resolveTools(project, workspace, toolSettings, env)
     const cacheKey = this.deviceCacheKey(tools)
 
-    // Switch any already-open Flutter & Dart panel to the Devices tab right away.
-    this.orca.panels.post('tools.openTab', { tab: 'devices' })
+    let cache = this.devices.get(cacheKey)
+    const needsBlockingScan =
+      !cache ||
+      cache.devices.length === 0 ||
+      (cache.devices.length === 1 && cache.devices[0].id === initialOpts.deviceId)
 
-    const openPanelPromise = openPluginPanel()
-      .then(() => {
-        this.orca.panels.post('tools.openTab', { tab: 'devices' })
-        setTimeout(() => { if (!this.disposed) this.orca.panels.post('tools.openTab', { tab: 'devices' }) }, 350)
-        return true
-      })
-      .catch(error => {
-        this.orca.log(`Could not open plugin panel via CLI: ${error instanceof Error ? error.message : String(error)}`)
-        return false
-      })
-
-    // Kick off a full scan (USB / Wi-Fi connected devices + SDK emulators / simulators),
-    // bounding the command wait so slow SDK probes never trip Orca's command timeout.
-    const refreshPromise = this.refresh(selection).catch(error => {
-      this.orca.log(`Device scan warning: ${error instanceof Error ? error.message : String(error)}`)
-      return null
-    })
-
-    const [panelOpened] = await Promise.all([
-      openPanelPromise,
-      Promise.race([refreshPromise, new Promise<void>(resolve => setTimeout(resolve, 6_000))])
-    ])
-
-    const cache = this.devices.get(cacheKey)
-    const orcaCount = this.orcaEmulatorCache.get(workspace.id)?.devices.length ?? 0
-    const connectedCount = cache?.devices.length ?? 0
-    const sdkCount = Math.max(cache?.emulators.length ?? 0, orcaCount)
-
-    if (panelOpened) {
-      return `Opened Devices picker (${connectedCount} connected, ${sdkCount} SDK emulators)`
+    if (needsBlockingScan) {
+      const refreshPromise = this.backgroundRefresh(selection, cacheKey)
+      await Promise.race([refreshPromise, new Promise<void>(resolve => setTimeout(resolve, 10_000))])
+      cache = this.devices.get(cacheKey)
+    } else if (cache && Date.now() - cache.updatedAt > 15_000) {
+      // Switch immediately using cached devices, then refresh in the background so newly plugged devices appear next.
+      void this.backgroundRefresh(selection, cacheKey)
     }
-    return `Scanned devices (${connectedCount} connected, ${sdkCount} SDK emulators) — check Devices tab`
+
+    const devices = cache?.devices ?? []
+    if (!devices.length) {
+      this.orca.panels.post('tools.openTab', { tab: 'devices' })
+      void openPluginPanel()
+        .then(() => {
+          this.orca.panels.post('tools.openTab', { tab: 'devices' })
+          setTimeout(() => { if (!this.disposed) this.orca.panels.post('tools.openTab', { tab: 'devices' }) }, 350)
+        })
+        .catch(error => {
+          this.orca.log(`Could not open plugin panel via CLI: ${error instanceof Error ? error.message : String(error)}`)
+        })
+      const orcaCount = this.orcaEmulatorCache.get(workspace.id)?.devices.length ?? 0
+      const sdkCount = Math.max(cache?.emulators.length ?? 0, orcaCount)
+      return `No connected devices — opened Devices tab (${sdkCount} SDK emulators)`
+    }
+
+    if (activeSession && active(activeSession.state)) {
+      const runningDev = devices.find(d => d.id === activeSession.state.deviceId)
+      const runningLabel = runningDev ? formatStatusBarDeviceLabel(runningDev, devices) : activeSession.state.deviceId
+      return `Stop running app on ${runningLabel} before switching devices`
+    }
+
+    const latestOpts = await this.savedOptions(selection)
+    const scanAlreadyPicked =
+      needsBlockingScan &&
+      !!latestOpts.deviceId &&
+      latestOpts.deviceId !== initialOpts.deviceId &&
+      devices.some(d => d.id === latestOpts.deviceId)
+
+    const next = scanAlreadyPicked
+      ? devices.find(d => d.id === latestOpts.deviceId)!
+      : pickNextFlutterDevice(devices, latestOpts.deviceId)
+    if (!next) return 'No connected devices'
+
+    const changed = next.id !== latestOpts.deviceId
+    if (changed) {
+      await this.saveOptions(selection, { ...latestOpts, deviceId: next.id }, 'user')
+    } else {
+      this.lastSelection = selection
+      this.updateStatusBar()
+    }
+    this.changed(workspace.id)
+
+    const label = formatStatusBarDeviceLabel(next, devices)
+    if (!changed && devices.length === 1) {
+      return `${label} (only connected device)`
+    }
+    return `${label} (${next.platform})`
   }
 
   removeWorkspace(workspaceId: string): void {

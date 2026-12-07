@@ -24,6 +24,7 @@ function orcaDeviceLabel(dev: OrcaEmulatorDevice): string {
 
 function OrcaEmulatorCard({ idle }: { idle: boolean }) {
   const state = read(snapshot)
+  const target = read(options).deviceId
   const attachedSet = new Set(state.orcaAttachedEmulators.map(s => s.deviceUdid))
   const selectedId = read(orcaEmulatorId)
   const selectedDev = state.orcaEmulators.find(d => d.id === selectedId)
@@ -74,7 +75,10 @@ function OrcaEmulatorCard({ idle }: { idle: boolean }) {
                 value: dev.id,
                 label: `${attachedSet.has(dev.id) ? '● ' : ''}${orcaDeviceLabel(dev)}`
               }))}
-              onChange={value => set(orcaEmulatorId, value)}
+              onChange={value => {
+                set(orcaEmulatorId, value)
+                if (state.devices.some(d => d.id === value)) actions.useDevice(value)
+              }}
             />
             <Row gap="sm" wrap>
               <Button
@@ -87,7 +91,7 @@ function OrcaEmulatorCard({ idle }: { idle: boolean }) {
               >
                 {selectedId && attachedSet.has(selectedId) ? 'Focus in Orca Emulator' : 'Attach to Orca Emulator'}
               </Button>
-              {selectedDev && selectedDev.state === 'booted' ? (
+              {selectedDev && selectedDev.state === 'booted' && target !== selectedDev.id ? (
                 <Button size="sm" variant="outline" icon="check" disabled={!idle} onPress={() => actions.useDevice(selectedDev.id)}>
                   Set as Run target
                 </Button>

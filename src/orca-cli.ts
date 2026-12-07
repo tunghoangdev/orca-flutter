@@ -566,6 +566,24 @@ export function pickPreferredFlutterDevice(
   return null
 }
 
+/** Picks the next connected Flutter device to switch to when cycling from the Status Bar. */
+export function pickNextFlutterDevice(devices: Device[], currentDeviceId: string): Device | null {
+  if (!devices.length) return null
+  const idx = devices.findIndex(d => d.id === currentDeviceId)
+  if (idx >= 0) return devices[(idx + 1) % devices.length]
+  return pickPreferredFlutterDevice(devices, '', null) ?? devices[0]
+}
+
+/** Formats a concise Status Bar label for the selected device, disambiguating duplicate device names. */
+export function formatStatusBarDeviceLabel(device: Device, allDevices: Device[]): string {
+  const duplicates = allDevices.filter(d => d.name === device.name).length
+  if (duplicates <= 1) return device.name
+  if (device.id.includes('_adb-tls-connect')) return `${device.name} (tls)`
+  if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(device.id)) return `${device.name} (wifi)`
+  if (device.id.startsWith('emulator-')) return `${device.name} (${device.id})`
+  return `${device.name} (${device.id.slice(0, 8)})`
+}
+
 /** Parses `xcrun devicectl list devices --json-output` into paired physical iOS devices sorted connected-first. */
 export function parseDevicectlDevices(stdout: string): PhysicalIosDevice[] {
   let parsed: unknown
