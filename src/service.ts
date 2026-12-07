@@ -15,11 +15,8 @@ import { buildDevToolsPageUrl, killStalePids, killTree, startTooling, type Tooli
 import { OutputConsoleServer } from './output-server.ts'
 import {
   attachOrcaEmulator as cliAttachOrcaEmulator,
-  closeBrowserTab,
   copyToClipboard,
-  createAnchorTab,
   detachOrcaEmulator as cliDetachOrcaEmulator,
-  focusBrowserTab,
   focusFirstPane,
   formatStatusBarDeviceLabel,
   listOrcaAttachedEmulators,
@@ -29,6 +26,7 @@ import {
   openIphoneMirroring,
   openPluginPanel,
   OrcaBrowserTabs,
+  type OrcaTabEntry,
   parseDevicectlDevices,
   parseSimctlDevices,
   pickNextFlutterDevice,
@@ -839,19 +837,13 @@ export class FlutterTools {
     const existingAttached = await listOrcaAttachedEmulators(workspace.path).catch(() => [])
     const alreadyAttached = existingAttached.some(s => s.deviceUdid === targetId)
     const shouldSplitRight = toolSettings.splitRightOrcaEmulator !== false && !alreadyAttached
-    // When triggered standalone (outside setupRunLayout), anchor the primary pane [1] so focus returns to [1]
-    // after Emulator opens on the right, keeping subsequent Run / DevTools splits anchored to [1].
-    const standaloneAnchorId = shouldSplitRight && !beforeSplit ? await createAnchorTab(workspace.path) : null
-    try {
-      await cliAttachOrcaEmulator(targetId, workspace.path, {
-        splitRight: shouldSplitRight,
-        beforeSplit: beforeSplit ?? (standaloneAnchorId ? async () => { await focusBrowserTab(standaloneAnchorId, workspace.path).catch(() => {}) } : undefined)
-      })
-    } finally {
-      if (standaloneAnchorId) {
-        await focusBrowserTab(standaloneAnchorId, workspace.path).catch(() => {})
-        await closeBrowserTab(standaloneAnchorId, workspace.path)
-      }
+    const backToPrimary = beforeSplit ?? (shouldSplitRight ? this.primaryPaneAnchor(workspace, project) : undefined)
+    await cliAttachOrcaEmulator(targetId, workspace.path, {
+      splitRight: shouldSplitRight,
+      beforeSplit: backToPrimary
+    })
+    if (shouldSplitRight && !beforeSplit && backToPrimary) {
+      await backToPrimary().catch(() => {})
     }
     await this.loadOrcaEmulators(workspace)
     // Refresh Flutter devices & SDK immediately so the attached device is ready to Run without clicking Refresh.
@@ -1670,15 +1662,34 @@ export class FlutterTools {
     }
   }
 
+  private fallbackFileFor(workspace: Workspace, project: Project): string | null {
+    for (const rel of ['lib/main.dart', 'pubspec.yaml']) {
+      const full = path.join(project.path, rel)
+      if (existsSync(full)) {
+        return path.relative(workspace.path, full).split(path.sep).join('/')
+      }
+    }
+    return null
+  }
+
+  private primaryPaneAnchor(workspace: Workspace, project: Project): () => Promise<void> {
+    return async () => {
+      await focusFirstPane({
+        worktree: workspace.path,
+        knownFile: this.lastWorkspaceFile.get(workspace.id) ?? null,
+        fallbackFile: this.fallbackFileFor(workspace, project)
+      })
+    }
+  }
+
   /**
    * Builds the Flutter workspace layout anchored on the user's primary pane [1]:
    *   Row( Col( [1] Chat/Code, [3] Flutter Output ), [4] Mobile Emulator full height )
    * Order:
-   *   1. Anchor in [1]
+   *   1. Focus primary pane [1]
    *   2. Split Right from [1] -> [4] Mobile Emulator (full height on the far right)
-   *   3. Return to [1], Split Down -> [3] Flutter Output (under [1], left of [4])
-   *   4. Return focus to [1] and close the temporary anchor tab so [1] stays focused
-   *      (so clicking DevTools later splits right directly from [1] into [2], above [3] and left of [4]!).
+   *   3. Focus [1], Split Down -> [3] Flutter Output (under [1], left of [4])
+   *   4. Return focus to [1] so clicking DevTools later splits right directly from [1].
    * DevTools is intentionally NOT opened here before the app VM service connects.
    */
   private async setupRunLayout(
@@ -1701,33 +1712,30 @@ export class FlutterTools {
       isMobile &&
       !existingAttached.some(s => s.deviceUdid === deviceId)
 
-    const outputOpen = await this.browserTabs.isSlotOpen(`output:${workspace.id}`, workspace.path)
+    const outputOpen =
+      (await this.browserTabs.findSlotPageId(
+        `output:${workspace.id}`,
+        workspace.path,
+        tab => Boolean(tab.title?.startsWith('Flutter Output') || tab.url?.includes('/console?'))
+      )) !== null
     const needOutput = toolSettings.autoOpenOutput !== false && !outputOpen
 
     if (!needEmulator && !needOutput) return
 
-    const anchorId = await createAnchorTab(workspace.path)
-    const backToPrimary = async () => {
-      if (anchorId) await focusBrowserTab(anchorId, workspace.path).catch(() => {})
-    }
+    const { project } = await this.selected(selection)
+    const backToPrimary = this.primaryPaneAnchor(workspace, project)
 
-    try {
-      if (needEmulator) {
-        await this.attachOrcaEmulator(selection, deviceId, backToPrimary).catch(err =>
-          this.orca.log(`Auto-attach Orca Emulator skipped: ${String(err)}`)
-        )
-      }
-      if (needOutput) {
-        await this.openOutputTab(selection, backToPrimary).catch(err =>
-          this.orca.log(`Auto-open output tab skipped: ${String(err)}`)
-        )
-      }
-    } finally {
-      if (anchorId) {
-        await focusBrowserTab(anchorId, workspace.path).catch(() => {})
-        await closeBrowserTab(anchorId, workspace.path)
-      }
+    if (needEmulator) {
+      await this.attachOrcaEmulator(selection, deviceId, backToPrimary).catch(err =>
+        this.orca.log(`Auto-attach Orca Emulator skipped: ${String(err)}`)
+      )
     }
+    if (needOutput) {
+      await this.openOutputTab(selection, backToPrimary).catch(err =>
+        this.orca.log(`Auto-open output tab skipped: ${String(err)}`)
+      )
+    }
+    await backToPrimary().catch(() => {})
   }
 
   /**
@@ -1742,7 +1750,12 @@ export class FlutterTools {
     if (this.lastConnectedVmForTab.get(selection.workspaceId) === vmUri) return
     const { workspace } = await this.selected(selection)
     const slot = `devtools:${workspace.id}`
-    const isOpen = await this.browserTabs.isSlotOpen(slot, workspace.path)
+    const isOpen =
+      (await this.browserTabs.findSlotPageId(
+        slot,
+        workspace.path,
+        tab => Boolean(tab.title?.startsWith('Flutter DevTools') || tab.url?.includes('dashTool=orca'))
+      )) !== null
     if (!isOpen) {
       const toolSettings = await this.settings()
       if (toolSettings.autoOpenDevToolsOnRun === true) {
@@ -1780,7 +1793,7 @@ export class FlutterTools {
     if (typeof page !== 'string' || !/^[A-Za-z0-9_-]+$/.test(page)) {
       throw new Error(`Invalid DevTools page: ${String(page)}`)
     }
-    const { workspace } = await this.selected(selection)
+    const { workspace, project } = await this.selected(selection)
     const settings = await this.settings()
     const mode: DevToolsTabMode = forceNewTab ? 'new-tab' : (settings.devToolsTabMode ?? 'split-reuse')
     const session = this.sessions.get(sessionKey(selection.workspaceId, selection.projectPath))
@@ -1806,75 +1819,18 @@ export class FlutterTools {
     }
     if (!targetUrl) throw new Error('Could not build DevTools URL.')
 
-    const devToolsSlot = `devtools:${workspace.id}`
-    const existingDevToolsId =
-      mode === 'new-tab'
-        ? null
-        : await this.browserTabs.findSlotPageId(
-            devToolsSlot,
-            workspace.path,
-            tab => Boolean(tab.title?.startsWith('Flutter DevTools') || tab.url?.includes('dashTool=orca'))
-          )
-
-    // When creating a brand-new split-right DevTools tab outside setupRunLayout, Orca's `tab create`
-    // attaches new tabs into the existing bottom Flutter Output browser pane unless Output is
-    // temporarily closed so focus collapses back onto the top-left primary pane [1].
-    // Closing Output -> anchoring [1] -> restoring Output (split down) -> opening DevTools (split right
-    // from [1]) guarantees the exact 4-pane layout while SSE restores all Output logs immediately.
-    if (!existingDevToolsId && !beforeCreate && mode !== 'reuse') {
-      const outputSlot = `output:${workspace.id}`
-      const outputPageId = await this.browserTabs.findSlotPageId(
-        outputSlot,
-        workspace.path,
-        tab => Boolean(tab.title?.startsWith('Flutter Output') || tab.url?.includes('/console?'))
-      )
-      if (outputPageId) {
-        await focusBrowserTab(outputPageId, workspace.path).catch(() => {})
-        await closeBrowserTab(outputPageId, workspace.path)
-        this.browserTabs.forgetSlot(outputSlot)
-        await new Promise(resolve => setTimeout(resolve, 180))
-      } else {
-        await focusFirstPane({
-          worktree: workspace.path,
-          knownFile: this.lastWorkspaceFile.get(workspace.id) ?? null
-        })
-      }
-
-      const anchorId = await createAnchorTab(workspace.path)
-      const backToPrimary = async () => {
-        if (anchorId) await focusBrowserTab(anchorId, workspace.path).catch(() => {})
-      }
-      try {
-        if (outputPageId) {
-          await this.openOutputTab(selection, backToPrimary).catch(err =>
-            this.orca.log(`Restore output tab skipped: ${String(err)}`)
-          )
-        }
-        this.lastDevToolsPage.set(workspace.id, page)
-        if (vmUri) this.lastConnectedVmForTab.set(workspace.id, vmUri)
-        const res = await this.browserTabs.open({
-          slot: devToolsSlot,
-          url: targetUrl,
-          worktree: workspace.path,
-          title: pageTitle(page),
-          mode,
-          beforeCreate: backToPrimary
-        })
-        return res.reused ? `Switched DevTools tab to ${page}` : `Opened DevTools (${page}) inside Orca`
-      } finally {
-        if (anchorId) await closeBrowserTab(anchorId, workspace.path)
-      }
-    }
-
+    const devToolsMatcher = (tab: OrcaTabEntry) =>
+      Boolean(tab.title?.startsWith('Flutter DevTools') || tab.url?.includes('dashTool=orca'))
     this.lastDevToolsPage.set(workspace.id, page)
     if (vmUri) this.lastConnectedVmForTab.set(workspace.id, vmUri)
     const res = await this.browserTabs.open({
-      slot: devToolsSlot,
+      slot: `devtools:${workspace.id}`,
       url: targetUrl,
       worktree: workspace.path,
       title: pageTitle(page),
       mode,
-      beforeCreate
+      matcher: devToolsMatcher,
+      beforeCreate: beforeCreate ?? (mode !== 'reuse' ? this.primaryPaneAnchor(workspace, project) : undefined)
     })
     return res.reused ? `Switched DevTools tab to ${page}` : `Opened DevTools (${page}) inside Orca`
   }
@@ -1891,7 +1847,8 @@ export class FlutterTools {
       title: `Flutter Output · ${project.name}`,
       mode: 'split-reuse',
       split: 'down',
-      beforeCreate
+      matcher: tab => Boolean(tab.title?.startsWith('Flutter Output') || tab.url?.includes('/console?')),
+      beforeCreate: beforeCreate ?? this.primaryPaneAnchor(workspace, project)
     })
     return res.reused ? 'Focused Flutter Output tab' : 'Opened Flutter Output (split down)'
   }
@@ -1901,6 +1858,8 @@ export class FlutterTools {
     if (project.kind !== 'flutter') throw new Error('Widget Preview requires a Flutter project.')
     const settings = await this.settings()
     const mode: DevToolsTabMode = settings.devToolsTabMode ?? 'split-reuse'
+    const previewMatcher = (tab: OrcaTabEntry) => Boolean(tab.title?.startsWith('Flutter Widget Preview'))
+    const anchor = mode !== 'reuse' ? this.primaryPaneAnchor(workspace, project) : undefined
 
     if (this.preview && this.preview.child.exitCode === null && this.preview.workspacePath === workspace.path) {
       await this.browserTabs.open({
@@ -1908,7 +1867,9 @@ export class FlutterTools {
         url: this.preview.url,
         worktree: workspace.path,
         title: 'Flutter Widget Preview',
-        mode
+        mode,
+        matcher: previewMatcher,
+        beforeCreate: anchor
       })
       return 'Focused Widget Preview tab'
     }
@@ -1978,7 +1939,9 @@ export class FlutterTools {
       url,
       worktree: workspace.path,
       title: 'Flutter Widget Preview',
-      mode
+      mode,
+      matcher: previewMatcher,
+      beforeCreate: anchor
     })
     return 'Opened Widget Preview inside Orca'
   }

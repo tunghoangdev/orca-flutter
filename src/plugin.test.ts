@@ -6,6 +6,7 @@ import test from 'node:test'
 import { parseAnalyzeMachine, parseExtensionName, platformTypeOf, splitMachineLine } from './analyze.ts'
 import { buildDevToolsPageUrl, parseDevToolsLine, parseDtdLine } from './dtd.ts'
 import {
+  OrcaBrowserTabs,
   formatStatusBarDeviceLabel,
   parseDevicectlDevices,
   parseOrcaAttachedSessions,
@@ -519,6 +520,84 @@ test('flutter.nextDevice cycles and selects the next connected device directly w
     if (prevOrcaCli === undefined) delete process.env.ORCA_CLI
     else process.env.ORCA_CLI = prevOrcaCli
     await deactivate()
+    rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('OrcaBrowserTabs.open creates one split-right tab beside primary pane without closing Output or creating blank tabs', async () => {
+  if (process.platform === 'win32') return
+  const tmpDir = mkdtempSync(path.join(tmpdir(), 'orca-flutter-tabs-'))
+  const logFile = path.join(tmpDir, 'cli.log')
+  const stateFile = path.join(tmpDir, 'tabs.json')
+  const fakeOrca = path.join(tmpDir, 'orca')
+  writeFileSync(
+    stateFile,
+    JSON.stringify([
+      { browserPageId: 'out-1', title: 'Flutter Output · app', url: 'http://127.0.0.1:5000/console?token=abc', loaded: true }
+    ]),
+    'utf8'
+  )
+  writeFileSync(
+    fakeOrca,
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(args) + '\\n');
+const stateFile = ${JSON.stringify(stateFile)};
+const tabs = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+if (args[0] === 'tab' && args[1] === 'list') {
+  process.stdout.write(JSON.stringify({ ok: true, result: { tabs } }));
+} else if (args[0] === 'tab' && args[1] === 'create') {
+  const url = args[args.indexOf('--url') + 1];
+  const created = { browserPageId: 'dev-1', title: 'Flutter DevTools', url, loaded: true };
+  tabs.push(created);
+  fs.writeFileSync(stateFile, JSON.stringify(tabs));
+  process.stdout.write(JSON.stringify({ ok: true, result: { browserPageId: 'dev-1' } }));
+} else {
+  process.stdout.write(JSON.stringify({ ok: true }));
+}
+`,
+    { mode: 0o755 }
+  )
+
+  const prevOrcaCli = process.env.ORCA_CLI
+  process.env.ORCA_CLI = fakeOrca
+  try {
+    const tabs = new OrcaBrowserTabs()
+    let anchored = 0
+    const created = await tabs.open({
+      slot: 'devtools:ws1',
+      url: 'http://127.0.0.1:9100/network?dashTool=orca',
+      worktree: tmpDir,
+      mode: 'split-reuse',
+      matcher: tab => Boolean(tab.title?.startsWith('Flutter DevTools') || tab.url?.includes('dashTool=orca')),
+      beforeCreate: async () => { anchored++ }
+    })
+    assert.deepEqual(created, { reused: false, pageId: 'dev-1' })
+    assert.equal(anchored, 1)
+
+    // Subsequent open (even from a fresh OrcaBrowserTabs instance) reuses dev-1 in-place
+    const restarted = new OrcaBrowserTabs()
+    const reused = await restarted.open({
+      slot: 'devtools:ws1',
+      url: 'http://127.0.0.1:9100/performance?dashTool=orca',
+      worktree: tmpDir,
+      mode: 'split-reuse',
+      matcher: tab => Boolean(tab.title?.startsWith('Flutter DevTools') || tab.url?.includes('dashTool=orca')),
+      beforeCreate: async () => { anchored++ }
+    })
+    assert.deepEqual(reused, { reused: true, pageId: 'dev-1' })
+    assert.equal(anchored, 1)
+
+    const calls = readFileSync(logFile, 'utf8').trim().split('\n').map(line => JSON.parse(line) as string[])
+    assert.equal(calls.some(c => c[0] === 'tab' && c[1] === 'close'), false)
+    assert.equal(calls.some(c => c.includes('about:blank')), false)
+    const createCalls = calls.filter(c => c[0] === 'tab' && c[1] === 'create')
+    assert.equal(createCalls.length, 1)
+    assert.ok(createCalls[0].includes('--split') && createCalls[0].includes('right'))
+  } finally {
+    if (prevOrcaCli === undefined) delete process.env.ORCA_CLI
+    else process.env.ORCA_CLI = prevOrcaCli
     rmSync(tmpDir, { recursive: true, force: true })
   }
 })

@@ -271,20 +271,21 @@ export class OrcaBrowserTabs {
     title?: string
     mode: DevToolsTabMode
     split?: 'right' | 'down' | 'left' | 'up'
+    matcher?: (tab: OrcaTabEntry) => boolean
     beforeCreate?: () => Promise<void>
   }): Promise<{ reused: boolean; pageId: string | null }> {
     const where = opts.worktree ? ['--worktree', `path:${opts.worktree}`] : []
-    const existingId = opts.mode === 'new-tab' ? undefined : this.pages.get(opts.slot)
+    const existingId =
+      opts.mode === 'new-tab'
+        ? null
+        : await this.findSlotPageId(opts.slot, opts.worktree, opts.matcher)
 
     if (existingId) {
       try {
-        const tabs = parseTabList(await runOrcaCli(['tab', 'list', ...where, '--json'], 10_000))
-        if (tabs.some(t => t.browserPageId === existingId)) {
-          await runOrcaCli(['goto', '--url', opts.url, '--page', existingId, ...where, '--json'], 15_000)
-          await runOrcaCli(['tab', 'switch', '--page', existingId, ...where, '--focus', '--json'], 10_000)
-          if (opts.title) void setTabTitle(existingId, opts.worktree, opts.title).catch(() => {})
-          return { reused: true, pageId: existingId }
-        }
+        await runOrcaCli(['goto', '--url', opts.url, '--page', existingId, ...where, '--json'], 15_000)
+        await runOrcaCli(['tab', 'switch', '--page', existingId, ...where, '--focus', '--json'], 10_000)
+        if (opts.title) void setTabTitle(existingId, opts.worktree, opts.title).catch(() => {})
+        return { reused: true, pageId: existingId }
       } catch {
         // Tab was closed or unreachable; fall through to create a fresh one.
       }
