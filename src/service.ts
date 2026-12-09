@@ -837,7 +837,7 @@ export class FlutterTools {
     const existingAttached = await listOrcaAttachedEmulators(workspace.path).catch(() => [])
     const alreadyAttached = existingAttached.some(s => s.deviceUdid === targetId)
     const shouldSplitRight = toolSettings.splitRightOrcaEmulator !== false && !alreadyAttached
-    const backToPrimary = beforeSplit ?? (shouldSplitRight ? this.primaryPaneAnchor(workspace, project) : undefined)
+    const backToPrimary = beforeSplit ?? (shouldSplitRight ? this.primaryPaneAnchor(workspace) : undefined)
     await cliAttachOrcaEmulator(targetId, workspace.path, {
       splitRight: shouldSplitRight,
       beforeSplit: backToPrimary
@@ -1662,22 +1662,11 @@ export class FlutterTools {
     }
   }
 
-  private fallbackFileFor(workspace: Workspace, project: Project): string | null {
-    for (const rel of ['lib/main.dart', 'pubspec.yaml']) {
-      const full = path.join(project.path, rel)
-      if (existsSync(full)) {
-        return path.relative(workspace.path, full).split(path.sep).join('/')
-      }
-    }
-    return null
-  }
-
-  private primaryPaneAnchor(workspace: Workspace, project: Project): () => Promise<void> {
+  private primaryPaneAnchor(workspace: Workspace): () => Promise<void> {
     return async () => {
       await focusFirstPane({
         worktree: workspace.path,
-        knownFile: this.lastWorkspaceFile.get(workspace.id) ?? null,
-        fallbackFile: this.fallbackFileFor(workspace, project)
+        knownFile: this.lastWorkspaceFile.get(workspace.id) ?? null
       })
     }
   }
@@ -1722,8 +1711,7 @@ export class FlutterTools {
 
     if (!needEmulator && !needOutput) return
 
-    const { project } = await this.selected(selection)
-    const backToPrimary = this.primaryPaneAnchor(workspace, project)
+    const backToPrimary = this.primaryPaneAnchor(workspace)
 
     if (needEmulator) {
       await this.attachOrcaEmulator(selection, deviceId, backToPrimary).catch(err =>
@@ -1793,7 +1781,7 @@ export class FlutterTools {
     if (typeof page !== 'string' || !/^[A-Za-z0-9_-]+$/.test(page)) {
       throw new Error(`Invalid DevTools page: ${String(page)}`)
     }
-    const { workspace, project } = await this.selected(selection)
+    const { workspace } = await this.selected(selection)
     const settings = await this.settings()
     const mode: DevToolsTabMode = forceNewTab ? 'new-tab' : (settings.devToolsTabMode ?? 'split-reuse')
     const session = this.sessions.get(sessionKey(selection.workspaceId, selection.projectPath))
@@ -1830,7 +1818,7 @@ export class FlutterTools {
       title: pageTitle(page),
       mode,
       matcher: devToolsMatcher,
-      beforeCreate: beforeCreate ?? (mode !== 'reuse' ? this.primaryPaneAnchor(workspace, project) : undefined)
+      beforeCreate: beforeCreate ?? (mode !== 'reuse' ? this.primaryPaneAnchor(workspace) : undefined)
     })
     return res.reused ? `Switched DevTools tab to ${page}` : `Opened DevTools (${page}) inside Orca`
   }
@@ -1848,7 +1836,7 @@ export class FlutterTools {
       mode: 'split-reuse',
       split: 'down',
       matcher: tab => Boolean(tab.title?.startsWith('Flutter Output') || tab.url?.includes('/console?')),
-      beforeCreate: beforeCreate ?? this.primaryPaneAnchor(workspace, project)
+      beforeCreate: beforeCreate ?? this.primaryPaneAnchor(workspace)
     })
     return res.reused ? 'Focused Flutter Output tab' : 'Opened Flutter Output (split down)'
   }
@@ -1859,7 +1847,7 @@ export class FlutterTools {
     const settings = await this.settings()
     const mode: DevToolsTabMode = settings.devToolsTabMode ?? 'split-reuse'
     const previewMatcher = (tab: OrcaTabEntry) => Boolean(tab.title?.startsWith('Flutter Widget Preview'))
-    const anchor = mode !== 'reuse' ? this.primaryPaneAnchor(workspace, project) : undefined
+    const anchor = mode !== 'reuse' ? this.primaryPaneAnchor(workspace) : undefined
 
     if (this.preview && this.preview.child.exitCode === null && this.preview.workspacePath === workspace.path) {
       await this.browserTabs.open({
